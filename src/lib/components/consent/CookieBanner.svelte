@@ -6,7 +6,13 @@
 	let {
 		consent,
 		privacyHref,
-	}: { consent: ConsentRecord; privacyHref?: string } = $props();
+		onchange,
+	}: {
+		consent: ConsentRecord;
+		privacyHref?: string;
+		/** Called with the saved record, so the layout can update its state. */
+		onchange?: (next: ConsentRecord) => void;
+	} = $props();
 
 	let saving = $state(false);
 	let detailsOpen = $state(false);
@@ -26,7 +32,11 @@
 				if (acceptAnalytics) body.append('analytics', '1');
 				if (acceptMarketing) body.append('marketing', '1');
 			}
-			await fetch('/api/consent', { method: 'POST', body });
+			const res = await fetch('/api/consent', { method: 'POST', body });
+			const saved = res.ok
+				? ((await res.json().catch(() => null)) as { consent?: ConsentRecord } | null)
+				: null;
+			if (saved?.consent) onchange?.(saved.consent);
 			await invalidateAll();
 		} finally {
 			saving = false;

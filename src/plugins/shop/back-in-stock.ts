@@ -13,6 +13,7 @@
  * Resend hiccup must never cause a double-mail on the next restock
  * (notify-once beats retry for marketing-adjacent mail).
  */
+import { isValidEmail } from "$lib/email";
 import { drizzle } from "drizzle-orm/d1";
 import { and, eq, isNotNull, isNull } from "drizzle-orm";
 import { nanoid } from "nanoid";
@@ -26,8 +27,6 @@ import type { ResendEnv } from "./email";
 
 /** Max notifications sent per restock event. */
 export const BIS_NOTIFY_CAP = 50;
-
-const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export type SubscribeResult =
   | { ok: true; deduped: boolean }
@@ -45,7 +44,7 @@ export async function subscribeBackInStock(
   input: { variantId: string; email: string; locale?: string },
 ): Promise<SubscribeResult> {
   const email = input.email.trim().toLowerCase();
-  if (!EMAIL_RE.test(email)) return { ok: false, error: "INVALID_EMAIL" };
+  if (!isValidEmail(email)) return { ok: false, error: "INVALID_EMAIL" };
 
   const db = drizzle(d1);
   const variant = await db

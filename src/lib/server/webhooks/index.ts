@@ -39,8 +39,11 @@ export interface DispatchOptions {
  * Fan out an event to every enabled webhook subscribed to it.
  * Returns the count of webhooks attempted (not delivered — failures
  * still count). Promise resolves once all attempts complete; the
- * caller should await this when it can spare the round-trip, or fire
- * with `void dispatchEvent(...)` for full async behavior.
+ * caller should await this when it can spare the round-trip, or run
+ * it after the response with `background(platform, dispatchEvent(...))`
+ * ($lib/server/background), which keeps the retries alive under
+ * `waitUntil`. A bare `void dispatchEvent(...)` can be cancelled by the
+ * Workers runtime once the response is sent.
  */
 export async function dispatchEvent(
   content: ContentProvider,

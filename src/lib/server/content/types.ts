@@ -432,6 +432,22 @@ export interface ContentProvider {
     data: Partial<{ status: FormSubmissionStatus; note: string | null }>,
   ): Promise<FormSubmissionRecord>;
   deleteFormSubmission(id: string): Promise<void>;
+  /**
+   * Insert a submission only while this ipHash has fewer than
+   * `limit.max` submissions to the form in the last
+   * `limit.windowSeconds`. The check and the insert are ONE statement,
+   * so parallel requests cannot all pass the check before any of them
+   * writes. Returns null when the limit was reached. Without an ipHash
+   * the row is always inserted.
+   */
+  createFormSubmissionWithinLimit(
+    data: {
+      formId: string;
+      data: Record<string, string>;
+      ipHash?: string;
+    },
+    limit: RateLimitWindow,
+  ): Promise<FormSubmissionRecord | null>;
   /** Count submissions in the last N seconds matching this ipHash + form. */
   countRecentSubmissions(
     formId: string,
@@ -488,6 +504,15 @@ export interface ContentProvider {
   deleteComment(id: string): Promise<void>;
   /** Count pending comments site-wide for the sidebar badge. */
   countPendingComments(): Promise<number>;
+  /**
+   * Atomic rate-limited create; same contract as
+   * `createFormSubmissionWithinLimit`, keyed on (articleId, ipHash).
+   * Returns null when the limit was reached.
+   */
+  createCommentWithinLimit(
+    data: CommentCreateInput,
+    limit: RateLimitWindow,
+  ): Promise<CommentRecord | null>;
   /**
    * Count comments from this ipHash for this article in the last
    * `sinceSeconds`. Mirrors `countRecentSubmissions` from v2.0a forms;
@@ -557,6 +582,12 @@ export interface CommentRecord {
   submittedAt: string;
   moderatedBy: string | null;
   moderatedAt: string | null;
+}
+
+/** A "at most `max` per `windowSeconds`" rate limit. */
+export interface RateLimitWindow {
+  max: number;
+  windowSeconds: number;
 }
 
 export interface CommentCreateInput {

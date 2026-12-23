@@ -62,7 +62,14 @@ import type {
   WebhookUpdateInput,
   WebhookEvent,
   WebhookDeliveryRecord,
+  RateLimitWindow,
 } from "../types";
+
+/** Rows changed by a D1 `run()` (0 when the result has no meta). */
+function changedRows(res: unknown): number {
+  const meta = (res as { meta?: { changes?: number } } | null)?.meta;
+  return typeof meta?.changes === "number" ? meta.changes : 0;
+}
 
 export class D1ContentProvider implements ContentProvider {
   private db: DrizzleD1Database<typeof schema>;
@@ -1728,6 +1735,35 @@ export class D1ContentProvider implements ContentProvider {
     return (await this.getFormSubmission(id))!;
   }
 
+  async createFormSubmissionWithinLimit(
+    data: {
+      formId: string;
+      data: Record<string, string>;
+      ipHash?: string;
+    },
+    limit: RateLimitWindow,
+  ): Promise<FormSubmissionRecord | null> {
+    if (!data.ipHash) return this.createFormSubmission(data);
+    const id = nanoid();
+    const now = new Date();
+    const cutoff = new Date(
+      now.getTime() - limit.windowSeconds * 1000,
+    ).toISOString();
+    // INSERT … SELECT … WHERE (count) < max: D1 runs each statement
+    // atomically, so a burst of parallel submissions cannot all read
+    // "under the limit" before any of them inserts.
+    const res = await this.db.run(sql`
+      INSERT INTO form_submissions (id, form_id, data, ip_hash, submitted_at, status)
+      SELECT ${id}, ${data.formId}, ${JSON.stringify(data.data)}, ${data.ipHash},
+             ${now.toISOString()}, 'new'
+       WHERE (SELECT COUNT(*) FROM form_submissions
+               WHERE form_id = ${data.formId}
+                 AND ip_hash = ${data.ipHash}
+                 AND submitted_at >= ${cutoff}) < ${limit.max}`);
+    if (!changedRows(res)) return null;
+    return (await this.getFormSubmission(id))!;
+  }
+
   async updateFormSubmission(
     id: string,
     data: Partial<{ status: FormSubmissionStatus; note: string | null }>,
@@ -2006,6 +2042,30 @@ export class D1ContentProvider implements ContentProvider {
       ipHash: data.ipHash ?? null,
       // status defaults to 'pending' via schema default
     });
+    return (await this.getComment(id))!;
+  }
+
+  async createCommentWithinLimit(
+    data: CommentCreateInput,
+    limit: RateLimitWindow,
+  ): Promise<CommentRecord | null> {
+    if (!data.ipHash) return this.createComment(data);
+    const id = nanoid();
+    const now = new Date();
+    const cutoff = new Date(
+      now.getTime() - limit.windowSeconds * 1000,
+    ).toISOString();
+    // Same single-statement check-and-insert as form submissions.
+    const res = await this.db.run(sql`
+      INSERT INTO comments (id, article_id, parent_id, author_name, author_email, body, status, ip_hash, submitted_at)
+      SELECT ${id}, ${data.articleId}, ${data.parentId ?? null}, ${data.authorName},
+             ${data.authorEmail}, ${data.body}, 'pending', ${data.ipHash},
+             ${now.toISOString()}
+       WHERE (SELECT COUNT(*) FROM comments
+               WHERE article_id = ${data.articleId}
+                 AND ip_hash = ${data.ipHash}
+                 AND submitted_at >= ${cutoff}) < ${limit.max}`);
+    if (!changedRows(res)) return null;
     return (await this.getComment(id))!;
   }
 

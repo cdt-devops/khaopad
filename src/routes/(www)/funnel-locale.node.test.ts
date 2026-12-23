@@ -1,5 +1,9 @@
 import { describe, it, expect } from "vitest";
 import { existsSync, readFileSync } from "node:fs";
+import {
+  cacheControlFor,
+  isShopFunnelPath,
+} from "$lib/server/http/cache-policy";
 
 /**
  * Guards the shop-funnel localization structure (#141, #142, #144, #145).
@@ -137,20 +141,21 @@ describe("funnel pages are never publicly cached (#146)", () => {
     new URL("../../hooks.server.ts", import.meta.url).pathname,
     "utf8",
   );
+  const policy = (path: string) =>
+    cacheControlFor({
+      path,
+      status: 200,
+      cookieHeader: null,
+      signedIn: false,
+      setsCookie: false,
+      existing: null,
+    });
 
-  it("cacheHook short-circuits funnel paths to no-store", () => {
-    expect(hooks).toContain("isShopFunnelPath");
-    expect(hooks).toMatch(
-      /isShopFunnelPath\(path\)\)\s*\{\s*(?:\/\/[^\n]*\n\s*)*value = "no-store"/,
-    );
+  it("cacheHook applies the shared cache policy", () => {
+    expect(hooks).toContain("cacheControlFor(");
   });
 
-  it("the matcher covers localized pages AND unprefixed stubs", () => {
-    const fnMatch = hooks.match(/function isShopFunnelPath[\s\S]*?\n\}/);
-    expect(fnMatch).toBeTruthy();
-    const re = fnMatch![0].match(/\/(\^.*?)\/\.test/)?.[1];
-    expect(re).toBeTruthy();
-    const matcher = new RegExp(re!);
+  it("funnel paths are no-store, localized pages AND unprefixed stubs", () => {
     for (const p of [
       "/cart",
       "/en/cart",
@@ -159,11 +164,13 @@ describe("funnel pages are never publicly cached (#146)", () => {
       "/order/KHP-2026-00042",
       "/th/order/KHP-2026-00042",
     ]) {
-      expect(matcher.test(p), p).toBe(true);
+      expect(isShopFunnelPath(p), p).toBe(true);
+      expect(policy(p), p).toBe("no-store");
     }
     // And must NOT swallow lookalikes into no-store.
     for (const p of ["/en/blog/cart-reviews", "/carting", "/en/orders-faq"]) {
-      expect(matcher.test(p), p).toBe(false);
+      expect(isShopFunnelPath(p), p).toBe(false);
+      expect(policy(p), p).toMatch(/^public/);
     }
   });
 });
