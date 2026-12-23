@@ -3,7 +3,10 @@ import { canonicalUrl, resolveOrigin, type PageSeo } from "$lib/seo";
 import { trackView, logSearch } from "$lib/server/analytics";
 import { CONSENT_COOKIE, parseConsent } from "$lib/consent";
 import type { Locale } from "$lib/server/content/types";
+import { pageCount, parsePage } from "$lib/pagination";
 import type { PageServerLoad } from "./$types";
+
+const PAGE_SIZE = 20;
 
 export const load: PageServerLoad = async ({
   locals,
@@ -17,6 +20,7 @@ export const load: PageServerLoad = async ({
   const categorySlug = url.searchParams.get("category")?.trim() || null;
   const tagSlug = url.searchParams.get("tag")?.trim() || null;
   const q = url.searchParams.get("q")?.trim() || null;
+  const page = q ? 1 : parsePage(url.searchParams.get("page"));
 
   // Resolve slugs → IDs (categories/tags lists are small; in-memory scan is fine).
   const [categories, tags] = await Promise.all([
@@ -70,8 +74,8 @@ export const load: PageServerLoad = async ({
       status: "published",
       onlyPublished: true,
       locale,
-      page: 1,
-      limit: 20,
+      page,
+      limit: PAGE_SIZE,
       ...(activeCategory ? { categoryId: activeCategory.id } : {}),
       ...(activeTag ? { tagId: activeTag.id } : {}),
     });
@@ -87,10 +91,17 @@ export const load: PageServerLoad = async ({
     : activeTag
       ? `/${locale}/blog?tag=${activeTag.slug}`
       : `/${locale}/blog`;
-  const canonical = canonicalUrl(origin, blogPath);
+  // Paginated index pages are self-canonical (page 2 is not a duplicate
+  // of page 1); page 1 stays the bare URL.
+  const pageSuffix =
+    page > 1 ? `${blogPath.includes("?") ? "&" : "?"}page=${page}` : "";
+  const canonical = canonicalUrl(origin, blogPath + pageSuffix);
   const alternates: Partial<Record<Locale, string>> = {};
   for (const l of SUPPORTED_LOCALES) {
-    alternates[l] = canonicalUrl(origin, `/${l}/blog`);
+    alternates[l] = canonicalUrl(
+      origin,
+      `/${l}/blog${page > 1 ? `?page=${page}` : ""}`,
+    );
   }
 
   const filterLabel =
@@ -132,6 +143,8 @@ export const load: PageServerLoad = async ({
   return {
     locale,
     articles,
+    page,
+    totalPages: q ? 1 : pageCount(articles.total, PAGE_SIZE),
     categories,
     tags,
     activeCategory,

@@ -1,10 +1,13 @@
 import { fail, redirect } from "@sveltejs/kit";
 import { canDeleteArticle } from "$lib/server/auth/permissions";
 import { byString, parseSort, sortRows } from "$lib/server/admin/sort";
+import { pageCount, parsePage } from "$lib/pagination";
 import type { ArticleFilter, ArticleRecord } from "$lib/server/content/types";
 import type { PageServerLoad, Actions } from "./$types";
 
 const STATUSES: ArticleRecord["status"][] = ["draft", "published", "archived"];
+
+const PAGE_SIZE = 50;
 
 /** Sortable columns (#160 C5). `sort` never reaches SQL — it only
  * selects one of these literal comparators over the loaded page. */
@@ -21,7 +24,8 @@ const COMPARATORS = {
 
 export const load: PageServerLoad = async ({ locals, url }) => {
   const statusParam = url.searchParams.get("status");
-  const filter: ArticleFilter = { page: 1, limit: 50 };
+  const page = parsePage(url.searchParams.get("page"));
+  const filter: ArticleFilter = { page, limit: PAGE_SIZE };
   if (
     statusParam &&
     STATUSES.includes(statusParam as ArticleRecord["status"])
@@ -38,12 +42,15 @@ export const load: PageServerLoad = async ({ locals, url }) => {
   const articles = await locals.content.listArticles(filter);
 
   // In-memory sort over the loaded page (50 rows) — the provider has
-  // no orderBy seam yet; see $lib/server/admin/sort.
+  // no orderBy seam yet; see $lib/server/admin/sort. With pagination this
+  // orders the current page only; the page itself is newest-first.
   const { sort, dir } = parseSort(url, SORTABLE);
   articles.items = sortRows(articles.items, COMPARATORS, sort, dir);
 
   return {
     articles,
+    page,
+    totalPages: pageCount(articles.total, PAGE_SIZE),
     status: filter.status ?? null,
     search: search ?? "",
     sort,

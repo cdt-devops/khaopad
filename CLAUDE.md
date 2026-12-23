@@ -65,7 +65,9 @@ pnpm run deploy        # Build + deploy to Cloudflare Workers
 - Slugs are **shared across all locales** — there is no per-language slug
 - Slugs are **auto-generated** from the English title via `slugify()` in `$lib/utils`
 - The English (`en`) localization is **required** when creating an article — the slug is derived from `localizations.en.title`
-- Non-ASCII characters are stripped, not transliterated. A Thai-only title cannot produce a slug; the user must supply an English title (or an explicit `slug`)
+- Non-Latin characters (e.g. Thai) are stripped, not transliterated. A Thai-only title cannot produce a slug; the user must supply an English title (or an explicit `slug`). Latin letters are folded to ASCII (`é`→`e`, `ß`→`ss`, `ø`→`o`, `œ`→`oe`); `_`, `.` and whitespace separate words; derived slugs are capped at 96 characters
+- A value that is already a valid slug passes through `slugify()` unchanged, so existing slugs stay stable when the rules change
+- Renaming writes a 301 redirect (`slug_redirects`) only after the rename succeeds; renaming back to an old slug removes that redirect instead of creating a loop
 - Admins may rename the slug via `updateArticle({ slug })`, but it is then re-normalized through `slugify()` before being stored
 
 ## Important patterns

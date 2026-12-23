@@ -2,6 +2,7 @@
 	import * as m from '$lib/paraglide/messages';
 	import { formatDate } from '$lib/utils';
 	import { localePath, toLocale } from '$lib/i18n';
+	import PageNav from '$lib/components/PageNav.svelte';
 	let { data } = $props();
 	const locale = $derived.by(() => toLocale(data.locale));
 
@@ -122,5 +123,6 @@
 				{/if}
 			{/each}
 		</div>
+		<PageNav page={data.page} totalPages={data.totalPages} class="mt-10" />
 	{/if}
 </section>
