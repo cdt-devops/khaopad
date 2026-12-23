@@ -6,7 +6,8 @@ import { readFileSync } from "node:fs";
  * browser's offset, and every action must parse with it instead of
  * `new Date(local)` (which runs in the Worker's UTC zone).
  */
-const ROUTES = new URL("../../../routes/(admin)/admin/", import.meta.url).pathname;
+const ROUTES = new URL("../../../routes/(admin)/admin/", import.meta.url)
+  .pathname;
 const read = (p: string) => readFileSync(ROUTES + p, "utf8");
 
 describe("publish-time wiring", () => {
