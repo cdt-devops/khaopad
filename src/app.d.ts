@@ -92,6 +92,18 @@ declare global {
          */
         RESEND_API_KEY?: string;
         RESEND_FROM?: string;
+        /**
+         * Shop: "true" lets a cart of `requiresShipping` goods check out
+         * without a shipping address (pickup-only stores). Default: an
+         * address is required whenever a line ships.
+         */
+        SHOP_SHIPPING_ADDRESS_OPTIONAL?: string;
+        /**
+         * Shop: hours an unpaid order may sit with no activity (creation
+         * or the last charge) before the sweep cancels it, releasing its
+         * stock hold and reserved discount use. Default 48; "0" disables.
+         */
+        SHOP_PENDING_ORDER_EXPIRY_HOURS?: string;
         // ─── @khaopad/plugin-careers (optional) ────────────
         /**
          * Public ATS job feed URL (Tonbab People shape). Absent =

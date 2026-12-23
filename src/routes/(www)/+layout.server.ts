@@ -63,7 +63,11 @@ export const load: LayoutServerLoad = async ({
     if (!sessionId) return 0;
     try {
       const svc = new CartService(env.DB);
-      const cart = await svc.ensureCart({ sessionId, userId: locals.user?.id });
+      const cart = await svc.findCart({
+        sessionId,
+        userId: locals.user?.id ?? null,
+      });
+      if (!cart) return 0;
       const items = await svc.listCartItems(cart.id);
       return items.reduce((sum, i) => sum + i.quantity, 0);
     } catch {

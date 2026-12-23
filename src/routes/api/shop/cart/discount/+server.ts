@@ -56,7 +56,7 @@ export const POST: RequestHandler = async ({
   const cartSvc = new CartService(env.DB);
   const cart = await cartSvc.ensureCart({
     sessionId,
-    userId: locals.user?.id,
+    userId: locals.user?.id ?? null,
   });
   const items = await cartSvc.listCartItems(cart.id);
   const subtotal = items.reduce(
@@ -121,7 +121,7 @@ export const DELETE: RequestHandler = async ({
   const cartSvc = new CartService(env.DB);
   const cart = await cartSvc.ensureCart({
     sessionId,
-    userId: locals.user?.id,
+    userId: locals.user?.id ?? null,
   });
   // Only clear real codes — preserve v3.4 attribution stashes so
   // per-article purchase attribution survives a customer changing

@@ -17,18 +17,27 @@
  */
 import { error, json } from "@sveltejs/kit";
 import { CartService } from "$plugins/shop/cart-service";
-import { ensureCartSession } from "$plugins/shop/cart-cookie";
+import { readCartSession } from "$plugins/shop/cart-cookie";
 import { quoteShipping } from "$plugins/shop/shipping";
 import type { RequestHandler } from "./$types";
 
-export const GET: RequestHandler = async ({ platform, cookies, url }) => {
+export const GET: RequestHandler = async ({
+  platform,
+  cookies,
+  url,
+  locals,
+}) => {
   const env = platform?.env;
   if (!env) throw error(503, "Platform not ready");
 
   const country = (url.searchParams.get("country") ?? "").trim();
-  const sessionId = ensureCartSession(cookies);
+  // Read-only, like every GET: no cookie minted, no cart row inserted.
+  const sessionId = readCartSession(cookies);
   const cartSvc = new CartService(env.DB);
-  const cart = await cartSvc.ensureCart({ sessionId });
+  const cart = sessionId
+    ? await cartSvc.findCart({ sessionId, userId: locals.user?.id ?? null })
+    : null;
+  if (!cart) return json({ ok: true, quotes: [] });
   const ctx = await cartSvc.getCartShippingContext(cart.id);
 
   const quotes = await quoteShipping(env.DB, {

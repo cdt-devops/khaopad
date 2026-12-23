@@ -1205,3 +1205,130 @@ describe("status check and sweep reconcile with Beam (#218)", () => {
     expect(orderRow("s2").status).toBe("pending");
   });
 });
+
+// ─── Stripe settlement checks (parity with Beam) ────────────
+
+describe("Stripe checkout.session.completed is checked like Beam's", () => {
+  const purchaseEvents = () =>
+    (
+      sqlite
+        .prepare(`SELECT count(*) AS n FROM events WHERE name = 'purchase'`)
+        .get() as { n: number }
+    ).n;
+  const session = (over: Record<string, unknown> = {}) =>
+    JSON.stringify({
+      id: `evt_${Math.random().toString(36).slice(2)}`,
+      type: "checkout.session.completed",
+      data: {
+        object: {
+          id: "cs_chk_1",
+          payment_intent: "pi_chk_1",
+          client_reference_id: "KP-2026-chk1",
+          amount_total: 25000,
+          payment_status: "paid",
+          ...over,
+        },
+      },
+    });
+  const pending = () =>
+    seedOrder("chk1", {
+      status: "pending",
+      financialStatus: "pending",
+      providerName: "stripe",
+      providerChargeId: "cs_chk_1",
+    });
+
+  it("refuses to settle a session whose amount differs from the order total", async () => {
+    pending();
+    const res = await postStripeWebhook(session({ amount_total: 100 }));
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ settled: false });
+    expect(orderRow("chk1").financial_status).toBe("pending");
+  });
+
+  it("refuses a session that names a different order", async () => {
+    pending();
+    await postStripeWebhook(
+      session({ client_reference_id: "KP-2026-someone-else" }),
+    );
+    expect(orderRow("chk1").financial_status).toBe("pending");
+  });
+
+  it("a redelivered completion records one purchase event, not two", async () => {
+    pending();
+    const before = purchaseEvents();
+    await postStripeWebhook(session());
+    await postStripeWebhook(session());
+    expect(orderRow("chk1").financial_status).toBe("paid");
+    expect(purchaseEvents() - before).toBe(1);
+  });
+
+  it("records the discount use for a card payment (markPaid finalises it)", async () => {
+    pending();
+    sqlite
+      .prepare(
+        `INSERT INTO shop_discount_codes
+           (id, code, kind, value_satang, max_redemptions, active, created_at, updated_at)
+         VALUES ('d-once', 'ONCE', 'fixed_satang', 1000, 1, 1, ?, ?)`,
+      )
+      .run(NOW, NOW);
+    sqlite
+      .prepare(
+        `UPDATE shop_orders SET discount_id = 'd-once', discount_satang = 1000 WHERE id = 'chk1'`,
+      )
+      .run();
+    await postStripeWebhook(session());
+    expect(
+      sqlite
+        .prepare(
+          `SELECT order_id, status FROM shop_discount_redemptions WHERE discount_id = 'd-once'`,
+        )
+        .all(),
+    ).toEqual([{ order_id: "chk1", status: "redeemed" }]);
+  });
+});
+
+// ─── Admin refund idempotency ───────────────────────────────
+
+describe("admin refund action is idempotent BEFORE the provider is called", () => {
+  it("a resubmitted form refunds once and forwards the key to the provider", async () => {
+    const calls: Array<{ amount: number; idempotencyKey?: string }> = [];
+    registerPaymentProvider({
+      name: "countpay",
+      capabilities: { partialRefunds: true },
+      createCharge: async () => ({ ok: true, providerChargeId: "x" }),
+      refund: async (input) => {
+        calls.push({
+          amount: Number(input.amount),
+          idempotencyKey: input.idempotencyKey,
+        });
+        return { ok: true, providerRefundId: `rf_${calls.length}` };
+      },
+      verifyWebhook: () => ({ ok: false, code: "NOPE", message: "unused" }),
+    });
+    seedOrder("ord-r", { providerName: "countpay", totalSatang: 100000 });
+
+    const submit = () => {
+      const fd = new FormData();
+      fd.set("amount", "100");
+      fd.set("kind", "refund_partial");
+      fd.set("idempotencyKey", "form-nonce-7");
+      const url = new URL("http://localhost/admin/shop/orders/ord-r");
+      return adminOrderActions.refund({
+        request: new Request(url, { method: "POST", body: fd }),
+        url,
+        params: { id: "ord-r" },
+        platform: { env: paymentsEnv() },
+        locals: {
+          user: { id: "admin-1", email: "admin@example.com", role: "admin" },
+          content: contentStub,
+        },
+      } as unknown as Parameters<typeof adminOrderActions.refund>[0]);
+    };
+
+    expect(await submit()).toMatchObject({ success: true });
+    expect(await submit()).toMatchObject({ success: true });
+    expect(calls).toEqual([{ amount: 10000, idempotencyKey: "form-nonce-7" }]);
+    expect(adjustmentRows("ord-r")).toHaveLength(1);
+  });
+});

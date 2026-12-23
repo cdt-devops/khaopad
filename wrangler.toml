@@ -180,7 +180,22 @@ id = "PRODUCTION_KV_ID"
 # To enable, uncomment the triggers block below and set CRON_SECRET in
 # [vars]. The endpoint at /api/shop/cron/sweep runs
 # `sweepExpiredReservations` (15-min TTL) + `sweepAbandonedCarts`
-# (30-day TTL).
+# (30-day TTL) + `expireStalePendingOrders` (see below).
+#
+# Shop checkout options (all optional, set in [vars]):
+#
+#   SHOP_PENDING_ORDER_EXPIRY_HOURS = "48"
+#     An unpaid order with no activity (creation, or the last charge
+#     minted by /api/shop/checkout/pay) for this many hours is cancelled:
+#     its stock hold and any reserved discount use are released. Keep it
+#     above 24 when Stripe is enabled (a Checkout Session stays payable
+#     for 24 hours). "0" disables expiry. Default 48.
+#
+#   SHOP_SHIPPING_ADDRESS_OPTIONAL = "true"
+#     By default a cart holding any `requires_shipping` variant cannot
+#     check out without a shipping address (and a method, when shipping
+#     zones are configured). Set this for stores whose physical goods
+#     are collected in person.
 #
 # Cloudflare Cron Triggers fire the Worker's `scheduled` handler; for
 # v3.2 we use an HTTP endpoint fetched from that handler for simpler

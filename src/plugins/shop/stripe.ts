@@ -264,11 +264,17 @@ export class StripePaymentProvider implements PaymentProvider {
       };
     }
     try {
-      const res = await this.post("/v1/refunds", {
-        [idField]: id,
-        amount: String(input.amount),
-        ...(input.reason ? { "metadata[reason]": input.reason } : {}),
-      });
+      const res = await this.post(
+        "/v1/refunds",
+        {
+          [idField]: id,
+          amount: String(input.amount),
+          ...(input.reason ? { "metadata[reason]": input.reason } : {}),
+        },
+        // A resubmitted refund replays the first instead of refunding
+        // twice (Stripe keeps keys for 24h).
+        input.idempotencyKey ? `refund:${input.idempotencyKey}` : undefined,
+      );
       if (!res.ok) {
         return {
           ok: false,

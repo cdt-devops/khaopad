@@ -14,7 +14,7 @@ import { error, json } from "@sveltejs/kit";
 import { drizzle } from "drizzle-orm/d1";
 import { eq } from "drizzle-orm";
 import { CartService, CartError } from "$plugins/shop/cart-service";
-import { ensureCartSession } from "$plugins/shop/cart-cookie";
+import { ensureCartSession, readCartSession } from "$plugins/shop/cart-cookie";
 import { ShopValidationError } from "$plugins/shop/service";
 import { shopProductVariants } from "$plugins/shop/schema";
 import { track, buildEventContext } from "$lib/server/analytics/track";
@@ -47,24 +47,27 @@ function cartErrorResponse(err: CartError) {
 export const GET: RequestHandler = async ({ platform, cookies, locals }) => {
   const env = platform?.env;
   if (!env) throw error(503, "Platform not ready");
-  const sessionId = ensureCartSession(cookies);
+  // Read-only: a GET (a crawler, a cookieless visitor, the badge) must
+  // never insert a cart row. No cart → an empty cart response.
+  const sessionId = readCartSession(cookies);
   const svc = new CartService(env.DB);
-  const cart = await svc.ensureCart({
-    sessionId,
-    userId: locals.user?.id,
-  });
-  const items = await svc.listCartItems(cart.id);
+  const cart = sessionId
+    ? await svc.findCart({ sessionId, userId: locals.user?.id ?? null })
+    : null;
+  const items = cart ? await svc.listCartItems(cart.id) : [];
   const subtotal = items.reduce(
     (sum, i) => sum + i.priceSatangAtAdd * i.quantity,
     0,
   );
   return json({
-    cart: {
-      id: cart.id,
-      status: cart.status,
-      email: cart.email,
-      updatedAt: cart.updatedAt,
-    },
+    cart: cart
+      ? {
+          id: cart.id,
+          status: cart.status,
+          email: cart.email,
+          updatedAt: cart.updatedAt,
+        }
+      : null,
     items,
     subtotalSatang: subtotal,
     itemCount: items.reduce((sum, i) => sum + i.quantity, 0),
@@ -95,7 +98,7 @@ export const POST: RequestHandler = async ({
   const svc = new CartService(env.DB);
   const cart = await svc.ensureCart({
     sessionId,
-    userId: locals.user?.id,
+    userId: locals.user?.id ?? null,
   });
 
   try {
@@ -174,7 +177,7 @@ export const PATCH: RequestHandler = async ({
   const svc = new CartService(env.DB);
   const cart = await svc.ensureCart({
     sessionId,
-    userId: locals.user?.id,
+    userId: locals.user?.id ?? null,
   });
   try {
     const item = await svc.setQuantity({
@@ -214,7 +217,7 @@ export const DELETE: RequestHandler = async ({
   const svc = new CartService(env.DB);
   const cart = await svc.ensureCart({
     sessionId,
-    userId: locals.user?.id,
+    userId: locals.user?.id ?? null,
   });
   await svc.removeItem({
     cartId: cart.id,

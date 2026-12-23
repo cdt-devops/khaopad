@@ -6,7 +6,7 @@
  * Every side effect is gated on markPaid's CAS winner (`justPaid`) or is
  * idempotent on its own, so the two paths racing — webhook and poller
  * landing in the same second — still send one receipt, one operator
- * notification, and record one redemption.
+ * notification, and record one redemption (markPaid finalises it).
  *
  * Extracted verbatim from the webhook route's `case "succeeded"` block
  * (v4.6.0); the comments below are the originals.
@@ -126,6 +126,10 @@ export async function settleBeamPayment(
   // repurposes as `attribution:<articleId>` for article →
   // purchase attribution tracking. Real discountCode ships in
   // v3.5 with its own table.
+  //
+  // 0038: the order names its own cart. Only orders from before that
+  // link existed fall back to "newest ordered cart with this email" —
+  // which could read ANOTHER order's cart.
   const cartRow = await db
     .select({
       sessionId: shopCarts.sessionId,
@@ -133,7 +137,9 @@ export async function settleBeamPayment(
     })
     .from(shopCarts)
     .where(
-      and(eq(shopCarts.email, paid.email), eq(shopCarts.status, "ordered")),
+      paid.cartId
+        ? eq(shopCarts.id, paid.cartId)
+        : and(eq(shopCarts.email, paid.email), eq(shopCarts.status, "ordered")),
     )
     .orderBy(desc(shopCarts.updatedAt))
     .limit(1)
@@ -150,9 +156,11 @@ export async function settleBeamPayment(
       discountRedemption = { discountId: id, code: rest.join(":") };
     }
   }
-  // v3.5 record discount redemption on payment success. Idempotent
-  // via composite PK — webhook retries insert nothing new.
-  if (discountRedemption && paid.discountSatang > 0) {
+  // Pre-0038 orders only: the redemption was recorded from the cart's
+  // `<discountId>:<code>` stash. Orders with a discount_id have it
+  // finalised by markPaid itself, for every provider. Idempotent via the
+  // composite PK — webhook retries insert nothing new.
+  if (discountRedemption && !paid.discountId && paid.discountSatang > 0) {
     try {
       const { recordRedemption } = await import("./discount-service");
       await recordRedemption(env.DB, {

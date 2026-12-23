@@ -1,5 +1,7 @@
 <script lang="ts">
 	import { page } from '$app/state';
+	import { invalidateAll } from '$app/navigation';
+	import { onMount } from 'svelte';
 	// Side-effect import: runs slot registrations in the STOREFRONT CLIENT
 	// bundle, not just on the server. Without it a registered slot renders
 	// during SSR, then hydration finds an empty registry and the fields
@@ -50,7 +52,10 @@
 	// treats an unknown id as a validation failure, so nothing here is
 	// trusted with money. Quotes are fetched per country because that is
 	// the zone matcher's key.
-	let shipToAddress = $state(false);
+	// A cart of goods that ship starts with the address form open — and,
+	// unless the store made addresses optional, it cannot be closed:
+	// checkout/start refuses such a cart without an address.
+	let shipToAddress = $state(data.needsShipping);
 	// v3.17 D1: prefill from the signed-in customer's saved addresses
 	// (default-first — load orders them). Guests get the empty form.
 	const savedAddr = data.savedAddresses?.[0] ?? null;
@@ -93,6 +98,28 @@
 			shippingMethod = null;
 		} finally {
 			quotesLoading = false;
+		}
+	}
+
+	onMount(() => {
+		if (shipToAddress) void refreshQuotes();
+	});
+
+	/** Server refusal codes with a localized message (checkout/start). */
+	function startErrorMessage(code: string | undefined, fallback: string | undefined): string {
+		switch (code) {
+			case 'PRICE_CHANGED':
+				return m.shop_err_price_changed();
+			case 'DISCOUNT_UNAVAILABLE':
+				return m.shop_err_discount_used_up();
+			case 'SHIPPING_ADDRESS_REQUIRED':
+				return m.shop_err_shipping_address_required();
+			case 'CART_LOCKED':
+				return m.shop_err_checkout_in_progress();
+			case 'VARIANT_UNAVAILABLE':
+				return m.shop_err_item_unavailable();
+			default:
+				return fallback ?? m.shop_err_checkout_failed();
 		}
 	}
 
@@ -269,6 +296,7 @@
 				ok: boolean;
 				orderId?: string;
 				orderNumber?: string;
+				code?: string;
 				message?: string;
 			};
 			type PayResponse = {
@@ -314,7 +342,16 @@
 				});
 				const startJson = (await startRes.json()) as StartResponse;
 				if (!startJson.ok) {
-					errorMessage = startJson.message ?? m.shop_err_checkout_failed();
+					errorMessage = startErrorMessage(startJson.code, startJson.message);
+					if (startJson.code === 'PRICE_CHANGED') {
+						// The server refreshed the cart to current prices — reload
+						// the summary so the customer sees the total they will pay.
+						await invalidateAll();
+					}
+					if (startJson.code === 'SHIPPING_ADDRESS_REQUIRED' && !shipToAddress) {
+						shipToAddress = true;
+						void refreshQuotes();
+					}
 					submitting = false;
 					return;
 				}
@@ -417,7 +454,7 @@
 						onchange={() => {
 							if (shipToAddress) refreshQuotes();
 						}}
-						disabled={submitting}
+						disabled={submitting || data.shippingAddressRequired}
 						class="h-4 w-4 rounded border-input accent-primary"
 					/>
 					{m.shop_ship_to_address()}
