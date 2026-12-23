@@ -108,7 +108,7 @@
 	}}
 >
 	{#if formState?.error}
-		<div class="bg-destructive/10 text-destructive text-sm p-3 rounded-md">
+		<div role="alert" class="bg-destructive/10 text-destructive text-sm p-3 rounded-md">
 			{formState.error}
 		</div>
 	{/if}
@@ -128,7 +128,7 @@
 			/>
 		</label>
 		<div class="block">
-			<span class="text-sm font-medium">{m.cms_body()}</span>
+			<label for="body_en" class="text-sm font-medium">{m.cms_body()}</label>
 			<div class="mt-1">
 				<MarkdownEditor
 					bind:this={editorEn}
@@ -179,7 +179,7 @@
 			/>
 		</label>
 		<div class="block">
-			<span class="text-sm font-medium">{m.cms_body()}</span>
+			<label for="body_th" class="text-sm font-medium">{m.cms_body()}</label>
 			<div class="mt-1">
 				<MarkdownEditor
 					bind:this={editorTh}
@@ -264,7 +264,7 @@
 
 	<div class="flex items-center justify-between">
 		<a href={resolve('/(admin)/admin/pages')} class="text-sm text-muted-foreground hover:underline">
-			← {m.cms_back_to_list()}
+			← {m.cms_back_to_pages()}
 		</a>
 		<button
 			type="submit"

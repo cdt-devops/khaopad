@@ -4,6 +4,7 @@
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import * as m from '$lib/paraglide/messages';
+	import { getLocale } from '$lib/paraglide/runtime';
 	import { formatDate } from '$lib/utils';
 	import { Button } from '$lib/components/ui';
 	import {
@@ -87,7 +88,7 @@
 {/snippet}
 
 {#snippet updatedCell(article: ArticleRecord)}
-	<span class="text-muted-foreground">{formatDate(article.updatedAt)}</span>
+	<span class="text-muted-foreground">{formatDate(article.updatedAt, getLocale())}</span>
 {/snippet}
 
 {#snippet actionsCell(article: ArticleRecord)}

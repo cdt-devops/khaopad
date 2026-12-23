@@ -2,6 +2,7 @@
 	import { enhance } from '$app/forms';
 	import { page } from '$app/state';
 	import * as m from '$lib/paraglide/messages';
+	import { getLocale } from '$lib/paraglide/runtime';
 	import { formatDate } from '$lib/utils';
 	import { Avatar, Badge, Button, Card, Input, Label } from '$lib/components/ui';
 	import { PageShell, PageHeader } from '$lib/components/admin';
@@ -114,7 +115,7 @@
 	<PageHeader title={m.cms_users()} description={m.cms_users_help()} icon={Users} />
 
 	{#if form?.error}
-		<div
+		<div role="alert"
 			class="mb-6 rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2.5 text-sm text-destructive"
 		>
 			{form.error}
@@ -203,7 +204,7 @@
 								<span class="min-w-0 flex-1 truncate">
 									<span class="font-medium">{inv.email}</span>
 									<span class="ml-2 text-xs text-muted-foreground">
-										{roleLabel(inv.role as UserRole)} · expires {formatDate(inv.expiresAt)}
+										{roleLabel(inv.role as UserRole)} · {m.admin_users_invite_expires({ date: formatDate(inv.expiresAt, getLocale()) })}
 									</span>
 								</span>
 								<Button
@@ -261,7 +262,7 @@
 							</div>
 							<div class="truncate text-xs text-muted-foreground">{item.email}</div>
 							<div class="mt-1 text-[10px] uppercase tracking-wider text-muted-foreground/70">
-								{m.cms_user_joined()} {formatDate(item.createdAt)}
+								{m.cms_user_joined()} <span class="normal-case">{formatDate(item.createdAt, getLocale())}</span>
 							</div>
 						</div>
 

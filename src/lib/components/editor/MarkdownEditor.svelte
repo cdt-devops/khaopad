@@ -16,6 +16,10 @@
 		 * re-open. Pass `null` to disable (e.g. for ephemeral forms).
 		 */
 		draftKey = null as string | null,
+		/** id for the textarea, so a parent `<label for>` can name it. */
+		id = undefined as string | undefined,
+		/** Accessible name when no `<label for={id}>` exists. */
+		label = undefined as string | undefined,
 	}: {
 		value?: string;
 		name: string;
@@ -23,6 +27,8 @@
 		required?: boolean;
 		placeholder?: string;
 		draftKey?: string | null;
+		id?: string;
+		label?: string;
 	} = $props();
 
 	type Mode = 'write' | 'split' | 'preview';
@@ -180,7 +186,10 @@
 				surround('*', '*', m.cms_editor_ph_italic());
 				break;
 			case 'k':
+				// The editor owns ⌘K while the caret is here (insert link);
+				// stopPropagation keeps the global command palette closed.
 				e.preventDefault();
+				e.stopPropagation();
 				surround('[', '](https://)', m.cms_editor_ph_link());
 				break;
 		}
@@ -193,7 +202,11 @@
 	}
 </script>
 
-<div class="border border-input rounded-md bg-background overflow-hidden">
+<!-- focus-within ring: the textarea itself has no outline (it sits flush in
+     the pane), so the visible focus indicator lives on the frame. -->
+<div
+	class="border border-input rounded-md bg-background overflow-hidden focus-within:ring-2 focus-within:ring-ring focus-within:ring-offset-1"
+>
 	{#if draftAvailable}
 		<div
 			class="flex items-center justify-between gap-3 flex-wrap px-3 py-2 border-b border-border bg-amber-50 dark:bg-amber-950/30 text-sm"
@@ -231,7 +244,8 @@
 				type="button"
 				onclick={() => surround('**', '**', m.cms_editor_ph_bold())}
 				title="{m.cms_editor_btn_bold()} (⌘B)"
-				class="px-2 py-1 rounded hover:bg-muted text-sm font-bold"
+				aria-label={m.cms_editor_btn_bold()}
+				class="inline-flex min-h-9 min-w-9 items-center justify-center px-2 py-1 rounded hover:bg-muted text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring font-bold"
 			>
 				B
 			</button>
@@ -239,7 +253,8 @@
 				type="button"
 				onclick={() => surround('*', '*', m.cms_editor_ph_italic())}
 				title="{m.cms_editor_btn_italic()} (⌘I)"
-				class="px-2 py-1 rounded hover:bg-muted text-sm italic"
+				aria-label={m.cms_editor_btn_italic()}
+				class="inline-flex min-h-9 min-w-9 items-center justify-center px-2 py-1 rounded hover:bg-muted text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring italic"
 			>
 				I
 			</button>
@@ -248,7 +263,8 @@
 				type="button"
 				onclick={() => prefixLine('# ')}
 				title={m.cms_editor_btn_h1()}
-				class="px-2 py-1 rounded hover:bg-muted text-sm"
+				aria-label={m.cms_editor_btn_h1()}
+				class="inline-flex min-h-9 min-w-9 items-center justify-center px-2 py-1 rounded hover:bg-muted text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
 			>
 				H1
 			</button>
@@ -256,7 +272,8 @@
 				type="button"
 				onclick={() => prefixLine('## ')}
 				title={m.cms_editor_btn_h2()}
-				class="px-2 py-1 rounded hover:bg-muted text-sm"
+				aria-label={m.cms_editor_btn_h2()}
+				class="inline-flex min-h-9 min-w-9 items-center justify-center px-2 py-1 rounded hover:bg-muted text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
 			>
 				H2
 			</button>
@@ -265,7 +282,7 @@
 				type="button"
 				onclick={() => surround('[', '](https://)', m.cms_editor_ph_link())}
 				title="{m.cms_editor_btn_link()} (⌘K)"
-				class="px-2 py-1 rounded hover:bg-muted text-sm"
+				class="inline-flex min-h-9 min-w-9 items-center justify-center px-2 py-1 rounded hover:bg-muted text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
 				aria-label={m.cms_editor_btn_link()}
 			>
 				🔗
@@ -274,7 +291,7 @@
 				type="button"
 				onclick={() => (pickerOpen = true)}
 				title={m.cms_editor_btn_image()}
-				class="px-2 py-1 rounded hover:bg-muted text-sm"
+				class="inline-flex min-h-9 min-w-9 items-center justify-center px-2 py-1 rounded hover:bg-muted text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
 				aria-label={m.cms_editor_btn_image()}
 			>
 				🖼
@@ -284,7 +301,8 @@
 				type="button"
 				onclick={() => prefixLine('- ')}
 				title={m.cms_editor_btn_ul()}
-				class="px-2 py-1 rounded hover:bg-muted text-sm"
+				aria-label={m.cms_editor_btn_ul()}
+				class="inline-flex min-h-9 min-w-9 items-center justify-center px-2 py-1 rounded hover:bg-muted text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
 			>
 				• list
 			</button>
@@ -292,7 +310,8 @@
 				type="button"
 				onclick={() => prefixLine('1. ')}
 				title={m.cms_editor_btn_ol()}
-				class="px-2 py-1 rounded hover:bg-muted text-sm"
+				aria-label={m.cms_editor_btn_ol()}
+				class="inline-flex min-h-9 min-w-9 items-center justify-center px-2 py-1 rounded hover:bg-muted text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
 			>
 				1. list
 			</button>
@@ -300,7 +319,8 @@
 				type="button"
 				onclick={() => surround('`', '`', 'code')}
 				title={m.cms_editor_btn_code()}
-				class="px-2 py-1 rounded hover:bg-muted text-sm font-mono"
+				aria-label={m.cms_editor_btn_code()}
+				class="inline-flex min-h-9 min-w-9 items-center justify-center px-2 py-1 rounded hover:bg-muted text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring font-mono"
 			>
 				&lt;/&gt;
 			</button>
@@ -308,7 +328,8 @@
 				type="button"
 				onclick={() => prefixLine('> ')}
 				title={m.cms_editor_btn_quote()}
-				class="px-2 py-1 rounded hover:bg-muted text-sm"
+				aria-label={m.cms_editor_btn_quote()}
+				class="inline-flex min-h-9 min-w-9 items-center justify-center px-2 py-1 rounded hover:bg-muted text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
 			>
 				“ ”
 			</button>
@@ -319,14 +340,14 @@
 			<button
 				type="button"
 				onclick={() => (mode = 'write')}
-				class="px-2 py-1 {mode === 'write' ? 'bg-primary text-primary-foreground' : 'hover:bg-muted'}"
+				class="min-h-9 px-2 py-1 {mode === 'write' ? 'bg-primary text-primary-foreground' : 'hover:bg-muted'}"
 			>
 				{m.cms_editor_mode_write()}
 			</button>
 			<button
 				type="button"
 				onclick={() => (mode = 'split')}
-				class="px-2 py-1 border-x border-border {mode === 'split'
+				class="min-h-9 px-2 py-1 border-x border-border {mode === 'split'
 					? 'bg-primary text-primary-foreground'
 					: 'hover:bg-muted'}"
 			>
@@ -335,7 +356,7 @@
 			<button
 				type="button"
 				onclick={() => (mode = 'preview')}
-				class="px-2 py-1 {mode === 'preview'
+				class="min-h-9 px-2 py-1 {mode === 'preview'
 					? 'bg-primary text-primary-foreground'
 					: 'hover:bg-muted'}"
 			>
@@ -354,6 +375,8 @@
 				{required}
 				{rows}
 				{placeholder}
+				id={id ?? name}
+				aria-label={label}
 				onkeydown={onKeydown}
 				class="w-full px-3 py-2 bg-background text-sm font-mono resize-y focus:outline-none
 					{mode === 'split' ? 'border-r border-border' : ''}"

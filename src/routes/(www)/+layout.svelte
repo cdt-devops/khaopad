@@ -186,9 +186,16 @@
 	class="min-h-screen flex flex-col bg-background text-foreground"
 	style={themeStyle}
 >
+	<!-- Skip link: the first tab stop, past the header controls. -->
+	<a
+		href="#main-content"
+		class="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-[60] focus:rounded-md focus:bg-primary focus:px-4 focus:py-2 focus:text-sm focus:font-medium focus:text-primary-foreground focus:shadow-lg"
+	>
+		{m.skip_to_content()}
+	</a>
 	<HeaderComponent {...headerProps} />
 
-	<main class="flex-1">
+	<main id="main-content" tabindex="-1" class="flex-1 focus:outline-none">
 		{@render children()}
 	</main>
 
