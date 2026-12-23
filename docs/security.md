@@ -59,6 +59,41 @@ Same as public. Admin is authenticated, so the primary threat class differs (a h
 
 HSTS is set by Cloudflare in front of the Worker; not managed here.
 
+## User-authored content
+
+### Markdown bodies
+
+Every markdown body rendered with `{@html}` (articles, pages, shop product and collection descriptions, the RSS feed, and the admin editor preview) goes through `renderMarkdown()` in `$lib/markdown`. `marked` passes raw HTML through, so its output is re-serialised through a tag and attribute allowlist:
+
+- headings, paragraphs, lists, links, emphasis, code, quotes, tables, images, `video` / `audio` / `source`, `figure`, `details`, `div` / `span` and GFM task-list checkboxes are kept;
+- `script`, `style`, `iframe`, `object`, `embed`, `svg`, `math`, forms and similar tags are removed (the first group with their content);
+- event handlers, `style`, `id` and any attribute not on the per-tag list are removed; `class` is kept everywhere;
+- `href` must be relative or `http(s)` / `mailto` / `tel`; `src` relative or `http(s)`.
+
+Raw HTML beyond that allowlist in an existing body stops rendering after upgrading. External iframes were already blocked by the CSP (`frame-src` falls back to `default-src 'self'`).
+
+JSON-LD is serialised with `jsonForScript()` (`$lib/seo`), which escapes every `<`, `>` and `&`, so no spelling of `</script` in a title can close the tag.
+
+### Media uploads
+
+`POST /api/media` decides the stored type from the file's magic bytes, not the client's `Content-Type`. Accepted: JPEG, PNG, WebP, AVIF, GIF, MP4, WebM, QuickTime, MP3, Ogg, WAV, FLAC, M4A and PDF. SVG, HTML and anything unrecognised get a 415. The stored filename's extension is rewritten to match the detected type.
+
+`GET /api/media/<id>` sends every file with `Content-Security-Policy: default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; sandbox` and `X-Content-Type-Options: nosniff`. A file opened directly therefore runs no script, and an `<img>` / `<video>` embedding it is unaffected. Types that are not safe to show inline (PDF, and anything stored before upload sniffing existed) are sent with `Content-Disposition: attachment`. SVG already in the library stays inline but sandboxed.
+
+When `MEDIA_PUBLIC_BASE_URL` points media at a bucket custom domain, those responses come from that domain rather than the site origin. Add the same headers there (for example with a Cloudflare Transform Rule) if you want them on that domain too.
+
+### Navigation links
+
+Custom navigation URLs must be a site path (`/about`, not `//host`), a fragment or query, or an `http(s)`, `mailto:` or `tel:` URL. The rule is enforced when an item is saved, in the provider, and again when the menu is rendered. A stored value that fails it (from before the check existed) renders as `#`.
+
+### Webhooks
+
+Webhook URLs are validated on create, on update and before each delivery (`$lib/server/webhooks/url.ts`). The URL must be `https:` (plain `http:` is accepted only in `vite dev`, and at delivery time for rows saved before this rule). It must not contain credentials, and its host must not be an IP literal, `localhost`, `*.localhost`, `*.local`, `*.internal`, a single-label name, or the site's own host. Deliveries never follow redirects: a 3xx counts as a failed delivery, and only 2xx counts as delivered. At most 4 KB of a response body is read, and its first 256 characters are stored for the delivery log. This checks the configured string only. It is not DNS-level SSRF protection.
+
+### Public REST API
+
+Responses to key-authenticated `/api/public/*` requests are sent as `Cache-Control: private, max-age=N` with `Vary: Authorization`, so a shared cache cannot replay a key-gated response to a caller without a key. Shared caching is done by the KV query cache, keyed on a SHA-256 of the query shape. The query parser refuses `__proto__`, `constructor` and `prototype` in `populate` / `filters` and builds prototype-less trees. `?page=` above 10,000 (or non-finite) is a 400. `$contains` matches `%`, `_` and `\` literally. `/api/public/specs/*` only exposes published, live entries and active shop products and variants.
+
 ## What's NOT in scope
 
 - **CSRF tokens for admin forms** — SvelteKit form actions POST to the same origin; `SameSite=Lax` blocks the cross-site CSRF vector cheaply. If we ever add cross-origin admin APIs, revisit.
@@ -72,7 +107,8 @@ HSTS is set by Cloudflare in front of the Worker; not managed here.
 | Threat                                                                 | Mitigation                                                                        |
 | ---------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
 | Stored XSS in comment body → steal admin cookie                        | `HttpOnly` on cookie + `script-src 'self'` CSP                                    |
-| Stored XSS in article body (author-authored)                           | Same as above; author trust boundary applies                                      |
+| Stored XSS in article body (author-authored)                           | `renderMarkdown()` allowlist sanitiser, plus the cookie and CSP above             |
+| Script in an uploaded file (SVG/HTML) served from the site origin      | Magic-byte type check on upload; sandbox CSP + `nosniff` on `/api/media/*`        |
 | Sibling-subdomain cookie tossing (if `www.` or `admin.` is ever added) | `__Host-` prefix mandates host-only                                               |
 | Clickjacking of admin actions                                          | `frame-ancestors 'none'` + `X-Frame-Options: DENY`                                |
 | CSRF against admin form actions                                        | `SameSite=Lax` cookie + same-origin form-action CSP                               |

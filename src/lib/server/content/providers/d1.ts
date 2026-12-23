@@ -13,6 +13,7 @@ import {
 } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { generateSlugFromTitle, slugify } from "$lib/utils";
+import { safeNavUrl } from "$lib/safe-url";
 import { QueryCache } from "../query/cache";
 import * as schema from "../schema";
 
@@ -375,6 +376,12 @@ export class D1ContentProvider implements ContentProvider {
    * parser. Power users can opt into the raw syntax by including a
    * double quote, parenthesis, or asterisk.
    *
+   * Raw syntax comes straight from public `?q=` input, so it is often
+   * not valid FTS5 (`"unbalanced`, `foo AND`, `NEAR(`). When MATCH
+   * rejects it the search is retried with every term quoted
+   * ({@link quoteFtsTerms}), and if that also fails the result is
+   * empty — a malformed query is a "no results" page, never a 500.
+   *
    * The visibility filters (locale / onlyPublished / onlyPublishedStatus)
    * apply via a JOIN against `articles` so we don't leak draft/scheduled
    * content via search results.
@@ -392,7 +399,24 @@ export class D1ContentProvider implements ContentProvider {
     const ftsQuery = looksAdvanced
       ? trimmed
       : `"${trimmed.replace(/"/g, '""')}"`;
+    if (!looksAdvanced) return this.runSearch(ftsQuery, opts);
+    try {
+      return await this.runSearch(ftsQuery, opts);
+    } catch {
+      const fallback = quoteFtsTerms(trimmed);
+      if (!fallback) return [];
+      try {
+        return await this.runSearch(fallback, opts);
+      } catch {
+        return [];
+      }
+    }
+  }
 
+  private async runSearch(
+    ftsQuery: string,
+    opts: SearchOptions,
+  ): Promise<SearchHit[]> {
     const limit = Math.max(1, Math.min(opts.limit ?? 20, 100));
     const localeFilter = opts.locale
       ? sql`AND fts.locale = ${opts.locale}`
@@ -1489,7 +1513,7 @@ export class D1ContentProvider implements ContentProvider {
       labels: JSON.stringify(data.labels),
       kind: data.kind,
       targetId: data.targetId ?? null,
-      customUrl: data.customUrl ?? null,
+      customUrl: checkedNavUrl(data.customUrl),
     });
     const row = await this.db
       .select()
@@ -1510,7 +1534,8 @@ export class D1ContentProvider implements ContentProvider {
       updateFields.labels = JSON.stringify(data.labels);
     if (data.kind !== undefined) updateFields.kind = data.kind;
     if (data.targetId !== undefined) updateFields.targetId = data.targetId;
-    if (data.customUrl !== undefined) updateFields.customUrl = data.customUrl;
+    if (data.customUrl !== undefined)
+      updateFields.customUrl = checkedNavUrl(data.customUrl);
     await this.db
       .update(schema.navigationItems)
       .set(updateFields)
@@ -2343,4 +2368,39 @@ async function sha256Hex(input: string): Promise<string> {
   return Array.from(new Uint8Array(buf))
     .map((b) => b.toString(16).padStart(2, "0"))
     .join("");
+}
+
+/**
+ * A custom navigation URL as stored: null stays null, anything else must
+ * pass {@link safeNavUrl} (relative path, http(s), mailto:, tel:). The
+ * admin form checks first with a friendly message; this is the backstop
+ * for every other caller.
+ */
+function checkedNavUrl(value: string | null | undefined): string | null {
+  if (value == null || value.trim() === "") return null;
+  const safe = safeNavUrl(value);
+  if (!safe) throw new Error("Navigation URL is not allowed");
+  return safe;
+}
+
+/**
+ * FTS5 query with every whitespace-separated term quoted, so FTS5
+ * operators and punctuation in the input are matched as text. A
+ * trailing `*` on a term is kept as a prefix match. Double quotes are
+ * dropped. Null when nothing searchable is left.
+ *
+ *   `foo AND`      → `"foo" "AND"`
+ *   `"unbalanced`  → `"unbalanced"`
+ *   `NEAR( khao*`  → `"NEAR(" "khao"*`
+ */
+export function quoteFtsTerms(input: string): string | null {
+  const terms: string[] = [];
+  for (const raw of input.split(/\s+/)) {
+    const noQuotes = raw.replace(/"/g, "");
+    const prefix = /[^*]\*+$/.test(noQuotes);
+    const core = noQuotes.replace(/\*+$/, "").replace(/^\*+/, "");
+    if (!core) continue;
+    terms.push(`"${core}"${prefix ? "*" : ""}`);
+  }
+  return terms.length ? terms.join(" ") : null;
 }

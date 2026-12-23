@@ -1,5 +1,5 @@
 import { error, redirect } from "@sveltejs/kit";
-import { marked } from "marked";
+import { renderMarkdown } from "$lib/markdown";
 import { toLocale, SUPPORTED_LOCALES } from "$lib/i18n";
 import {
   articleJsonLd,
@@ -80,7 +80,8 @@ export const load: PageServerLoad = async ({
       );
     }
   }
-  const htmlContent = await marked(expandedWithEmbeds);
+  // Sanitised: raw HTML in a body is reduced to an allowlist.
+  const htmlContent = renderMarkdown(expandedWithEmbeds);
 
   // v3.4: load related products declared via the shop plugin's
   // article_product_refs table. Rendered as a section below the
