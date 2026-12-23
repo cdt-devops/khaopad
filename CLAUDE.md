@@ -48,8 +48,10 @@ pnpm dev               # Local dev server
 pnpm build             # Build for production
 pnpm run db:generate   # Generate D1 migration from schema changes
 pnpm run db:migrate    # Apply migrations locally
-pnpm run db:migrate:remote # Apply migrations to production D1
-pnpm run deploy        # Build + deploy to Cloudflare Workers
+pnpm run db:migrate:remote:staging    # Apply migrations to staging D1 (also :production)
+pnpm run deploy:staging               # Build + deploy staging (also deploy:production)
+# Bare `pnpm run deploy` / `db:migrate:remote` refuse: the top-level
+# wrangler.toml config is local-only (placeholder ids).
 ```
 
 ## Content model
