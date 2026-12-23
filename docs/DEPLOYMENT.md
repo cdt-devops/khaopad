@@ -115,8 +115,9 @@ Shown in the README but worth repeating:
 - [ ] GitHub org/repo has `CLOUDFLARE_API_TOKEN` + `CLOUDFLARE_ACCOUNT_ID`
 - [ ] `pnpm build` passes locally
 - [ ] Migrations applied remote (CI will, or run `pnpm db:migrate:remote` manually)
+- [ ] Every `[env.*]` block you deploy has its own `[[env.<name>.unsafe.bindings]]` entry for `AUTH_RATE_LIMITER` — `unsafe` bindings are not inherited from the top level. Check with `npx wrangler deploy --dry-run --env <name>` (look for `ratelimit: AUTH_RATE_LIMITER`)
 
-After first deploy: visit `cms.your-domain.com` → see the "No admin exists yet" banner → `/signup` → bootstrap the first super_admin.
+After first deploy: visit `https://your-domain.com/admin` → see the "No admin exists yet" banner → `/admin/signup` → bootstrap the first super_admin. Do this right away: until a super_admin exists, the bootstrap page is open to anyone. Everyone else joins through an invitation from `/admin/users`; there is no public sign-up.
 
 ## Media on a shared CDN bucket (optional)
 

@@ -66,10 +66,13 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 /**
  * GET /api/media
  *
- * Authenticated list for the CMS media library.
+ * Staff (author+) list for the CMS media library. A signed-in storefront
+ * customer is authenticated but not staff, so they get 403 like every
+ * other CMS read.
  */
 export const GET: RequestHandler = async ({ locals }) => {
   if (!locals.user) throw error(401, "Not authenticated");
+  if (!hasRole(locals.user, "author")) throw error(403, "Forbidden");
   const items = await locals.media.list();
   return json({ items });
 };

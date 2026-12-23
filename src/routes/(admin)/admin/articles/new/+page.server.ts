@@ -1,10 +1,11 @@
 import { fail, isRedirect, redirect } from "@sveltejs/kit";
+import { requireAuthor } from "$lib/server/auth/require";
 import { generateSlugFromTitle, slugify } from "$lib/utils";
 import { logAudit } from "$lib/server/audit";
 import type { Actions, PageServerLoad } from "./$types";
 
 export const load: PageServerLoad = async ({ locals }) => {
-  if (!locals.user) throw redirect(302, "/admin/login");
+  requireAuthor(locals);
   const [categories, tags] = await Promise.all([
     locals.content.listCategories(),
     locals.content.listTags(),
@@ -14,7 +15,7 @@ export const load: PageServerLoad = async ({ locals }) => {
 
 export const actions: Actions = {
   default: async ({ request, locals, platform }) => {
-    if (!locals.user) throw redirect(302, "/admin/login");
+    const user = requireAuthor(locals);
 
     const form = await request.formData();
     const titleEn = String(form.get("title_en") ?? "").trim();
@@ -114,8 +115,8 @@ export const actions: Actions = {
     try {
       const article = await locals.content.createArticle({
         slug,
-        authorId: locals.user.id,
-        actorId: locals.user.id,
+        authorId: user.id,
+        actorId: user.id,
         status,
         coverMediaId: coverMediaId || undefined,
         categoryId: categoryId || undefined,
@@ -144,13 +145,10 @@ export const actions: Actions = {
         },
       });
       if (platform?.env?.DB) {
-        await logAudit(
-          platform.env.DB,
-          locals.user.id,
-          "article.create",
-          article.id,
-          { slug: article.slug, status: article.status },
-        );
+        await logAudit(platform.env.DB, user.id, "article.create", article.id, {
+          slug: article.slug,
+          status: article.status,
+        });
       }
       throw redirect(303, `/admin/articles/${article.id}`);
     } catch (err) {

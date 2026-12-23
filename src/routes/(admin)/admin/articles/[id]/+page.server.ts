@@ -5,6 +5,7 @@ import {
   canPublish,
 } from "$lib/server/auth/permissions";
 import { logAudit, type AuditAction } from "$lib/server/audit";
+import { requireAuthor } from "$lib/server/auth/require";
 import { AnalyticsService } from "$lib/server/analytics";
 import { dispatchEvent } from "$lib/server/webhooks";
 import { slugify } from "$lib/utils";
@@ -13,7 +14,7 @@ import type { ArticleUpdateInput } from "$lib/server/content/types";
 import type { Actions, PageServerLoad } from "./$types";
 
 export const load: PageServerLoad = async ({ locals, params, platform }) => {
-  if (!locals.user) throw redirect(302, "/admin/login");
+  requireAuthor(locals);
   const article = await locals.content.getArticle(params.id);
   if (!article) throw error(404, "Article not found");
   if (!canEditArticle(locals.user, article.authorId)) {
@@ -101,11 +102,6 @@ export const load: PageServerLoad = async ({ locals, params, platform }) => {
     productChoices,
   };
 };
-
-function requireAuthor(locals: App.Locals) {
-  if (!locals.user) throw redirect(302, "/admin/login");
-  return locals.user;
-}
 
 export const actions: Actions = {
   saveProductRefs: async ({ request, locals, params, platform }) => {

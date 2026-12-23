@@ -49,6 +49,11 @@ bucket_name = "khaopad-media"
 # Period must be 10 or 60. Slightly looser than Better Auth's own 3/10s
 # so its friendlier per-endpoint message usually fires first; this is
 # the backstop that actually holds on Workers.
+#
+# ⚠ `unsafe` is NOT inherited by named environments. Every [env.*] block
+# below repeats this binding; a new environment must do the same, or its
+# credential endpoints run without this limiter (the Worker logs an
+# error once per isolate when WORKERS_ENV=production and it is absent).
 [[unsafe.bindings]]
 name = "AUTH_RATE_LIMITER"
 type = "ratelimit"
@@ -140,6 +145,13 @@ bucket_name = "khaopad-media-staging"
 binding = "CONTENT_CACHE"
 id = "STAGING_KV_ID"
 
+# Not inherited from the top level — see the AUTH_RATE_LIMITER note above.
+[[env.staging.unsafe.bindings]]
+name = "AUTH_RATE_LIMITER"
+type = "ratelimit"
+namespace_id = "1822"
+simple = { limit = 5, period = 10 }
+
 [env.production]
 name = "khaopad"
 # routes = [
@@ -167,6 +179,13 @@ bucket_name = "khaopad-media"
 [[env.production.kv_namespaces]]
 binding = "CONTENT_CACHE"
 id = "PRODUCTION_KV_ID"
+
+# Not inherited from the top level — see the AUTH_RATE_LIMITER note above.
+[[env.production.unsafe.bindings]]
+name = "AUTH_RATE_LIMITER"
+type = "ratelimit"
+namespace_id = "1821"
+simple = { limit = 5, period = 10 }
 
 # ──────────────────────────────────────
 # Cron Triggers (v3.2 shop plugin)

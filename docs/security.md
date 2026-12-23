@@ -57,12 +57,20 @@ Same as public. Admin is authenticated, so the primary threat class differs (a h
 - `Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=()` — denies feature-policy APIs we never use
 - `X-Frame-Options: DENY` — legacy anti-framing (paired with `frame-ancestors 'none'` for browsers that respect only one)
 
-HSTS is set by Cloudflare in front of the Worker; not managed here.
+- `Strict-Transport-Security: max-age=31536000; includeSubDomains` — set by the Worker on every https response (Cloudflare only adds HSTS when it is enabled in the zone's SSL/TLS settings). No `preload`; add it yourself if you want to submit the domain to the preload list.
+
+Plain-http requests are 301-redirected to https before any session cookie is read (skipped in `vite dev` and for localhost / IP-literal hosts, i.e. `wrangler dev`).
+
+## Admin surface
+
+- Every non-GET request under `/admin/*` needs a staff session (author+), checked in `hooks.server.ts`. Exceptions: the pre-auth pages (login, signup, forgot/reset password) and invitation links. SvelteKit runs form actions without running the admin layout's `load`, so the layout gate alone never protected actions; each action also keeps its own role check (`requireAuthor` in `$lib/server/auth/require`).
+- Public sign-up (`/api/auth/sign-up/*`) is closed. New staff come from invitations only; customers from the email-OTP sign-in. Staff cannot sign in by email OTP.
+- Role grants: an actor can grant only roles below their own (a super_admin can grant any), for both role changes and invitations. A plain admin does not see or revoke invitations for roles they could not grant, and sees invite links only for invitations they created. An email has at most one pending invitation; re-inviting replaces the earlier link.
 
 ## What's NOT in scope
 
 - **CSRF tokens for admin forms** — SvelteKit form actions POST to the same origin; `SameSite=Lax` blocks the cross-site CSRF vector cheaply. If we ever add cross-origin admin APIs, revisit.
-- **Rate limiting** — handled at Cloudflare edge (WAF rules), not framework
+- **Rate limiting** — credential endpoints use the `AUTH_RATE_LIMITER` binding (keyed on `cf-connecting-ip`) plus Better Auth's own limiter. The binding must be declared in **every** `[env.*]` block of `wrangler.toml` (`unsafe` bindings are not inherited); a production Worker without it logs an error once per isolate. Broader limits belong in Cloudflare WAF rules.
 - **DDoS** — Cloudflare edge
 - **2FA** — not implemented; deferred until v3.x if requested
 - **Session revocation UI** — Better Auth stores sessions in D1; a "log out everywhere" UI would query `sessions` table but isn't wired
