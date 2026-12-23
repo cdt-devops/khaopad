@@ -175,12 +175,32 @@ id = "PRODUCTION_KV_ID"
 # /api/shop/checkout/start runs an opportunistic sweep (throttled via
 # the CONTENT_CACHE KV key `shop:lastSweepAt`) whenever the last sweep
 # is older than the 15-min reservation TTL. Enabling cron is an
-# optimization: it also drives the abandoned-cart recovery emails on a
-# reliable schedule instead of piggybacking on checkout traffic.
+# optimization: it also drives the (opt-in) abandoned-cart recovery
+# emails on a reliable schedule instead of piggybacking on checkout
+# traffic.
 # To enable, uncomment the triggers block below and set CRON_SECRET in
 # [vars]. The endpoint at /api/shop/cron/sweep runs
 # `sweepExpiredReservations` (15-min TTL) + `sweepAbandonedCarts`
-# (30-day TTL).
+# (30-day TTL), sends abandoned-checkout recovery mail when enabled, and
+# prunes rate-limit counters and unconfirmed back-in-stock signups.
+#
+# Shop options for the public endpoints (all optional, set in [vars]):
+#
+#   SHOP_RATE_LIMITS = "off"
+#     Disables the D1-backed limiter on order lookup / email proofs,
+#     discount codes, checkout start + pay and back-in-stock signup.
+#     On by default; limits are in src/lib/server/shop/rate-limit.ts.
+#
+#   SHOP_BIS_DOUBLE_OPT_IN = "off"
+#     Back-in-stock signups are double opt-in by default: the address
+#     gets a confirmation link and no restock mail until it is clicked.
+#     "off" restores single opt-in.
+#
+#   SHOP_ABANDONED_CART_EMAILS = "on"
+#     Sends one recovery email for a checkout that lapsed unpaid (24h
+#     idle). Off by default — it mails an address captured at checkout,
+#     so make sure your checkout copy covers it. The link restores the
+#     items into the visitor's own cart via a signed, single-use token.
 #
 # Cloudflare Cron Triggers fire the Worker's `scheduled` handler; for
 # v3.2 we use an HTTP endpoint fetched from that handler for simpler

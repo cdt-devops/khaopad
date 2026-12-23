@@ -9,7 +9,8 @@
  *   2. A signed-in customer who owns the order — by user id, or by a
  *      VERIFIED account email equal to the order's email.
  *   3. The order's email, as the receipt links (`?email=`) and the
- *      /lookup form provide — Shopify's guest-lookup model.
+ *      /lookup form provide — Shopify's guest-lookup model. Wrong
+ *      emails are rate-limited per client IP (see `throttle`).
  *   4. This browser placed the order: checkout/start sets a signed
  *      cookie naming it, so a guest returning from the payment page
  *      lands on their own order without retyping their email. The HMAC
@@ -22,6 +23,12 @@
 import type { Cookies } from "@sveltejs/kit";
 import { hasRole } from "$lib/server/auth/permissions";
 import type { AuthUser } from "$lib/server/auth/types";
+import {
+  SHOP_RATE_LIMITS,
+  hitRateLimit,
+  isRateLimited,
+  type OrderEmailThrottle,
+} from "./rate-limit";
 
 export const ORDER_ACCESS_COOKIE = "khaopad_order_access";
 const MAX_ORDERS = 10;
@@ -97,14 +104,32 @@ export async function canViewOrder(input: {
   email: string | null | undefined;
   cookies: Cookies;
   secret: string | undefined;
+  /**
+   * Throttle for the EMAIL proof (rule 3). Order numbers are sequential,
+   * so with a known address a script could walk every order of that
+   * customer. Wrong emails are counted per client IP; past the limit the
+   * email proof is refused outright — even a correct one — until the
+   * window passes. Staff, owners and the placing browser are unaffected.
+   * Omit to skip throttling (tests, trusted callers).
+   */
+  throttle?: OrderEmailThrottle;
 }): Promise<boolean> {
-  const { order, user, email, cookies, secret } = input;
+  const { order, user, email, cookies, secret, throttle } = input;
   const orderEmail = norm(order.email);
   if (user && hasRole(user, "admin")) return true;
   if (user && order.userId && order.userId === user.id) return true;
   if (user?.emailVerified && orderEmail && norm(user.email) === orderEmail) {
     return true;
   }
-  if (orderEmail && norm(email) === orderEmail) return true;
-  return browserPlacedOrder(cookies, secret, order.orderNumber);
+  if (await browserPlacedOrder(cookies, secret, order.orderNumber)) {
+    return true;
+  }
+  if (!orderEmail || !norm(email)) return false;
+  const rule = SHOP_RATE_LIMITS.orderEmailFailures;
+  if (throttle && (await isRateLimited(throttle.db, rule, throttle.ip))) {
+    return false;
+  }
+  if (norm(email) === orderEmail) return true;
+  if (throttle) await hitRateLimit(throttle.db, rule, throttle.ip);
+  return false;
 }

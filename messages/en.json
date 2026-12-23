@@ -857,5 +857,7 @@
   "cms_reset_password_invalid": "This reset link is invalid or has expired. Request a new one.",
   "cms_reset_password_missing_token": "This page needs a reset link from your email to work.",
   "cms_forgot_password_invalid_email": "Enter a valid email address.",
-  "cms_rate_limited": "Too many attempts. Wait a moment and try again."
+  "cms_rate_limited": "Too many attempts. Wait a moment and try again.",
+  "shop_bis_check_email": "Almost done — check your inbox and click the link to confirm.",
+  "shop_err_rate_limited": "Too many attempts. Please wait a few minutes and try again."
 }

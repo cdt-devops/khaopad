@@ -92,6 +92,22 @@ declare global {
          */
         RESEND_API_KEY?: string;
         RESEND_FROM?: string;
+        /**
+         * "off" disables the D1 rate limiter on the public shop endpoints
+         * (order lookup / email proofs, discount codes, checkout start and
+         * pay, back-in-stock). On by default.
+         */
+        SHOP_RATE_LIMITS?: string;
+        /**
+         * "off" makes back-in-stock signups single opt-in (no
+         * confirmation mail). Double opt-in by default.
+         */
+        SHOP_BIS_DOUBLE_OPT_IN?: string;
+        /**
+         * "on" enables abandoned-checkout recovery emails from the cron
+         * sweep. Off by default.
+         */
+        SHOP_ABANDONED_CART_EMAILS?: string;
         // ─── @khaopad/plugin-careers (optional) ────────────
         /**
          * Public ATS job feed URL (Tonbab People shape). Absent =

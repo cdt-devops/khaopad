@@ -806,68 +806,124 @@ export class CartService {
   }
 
   /**
-   * v3.5: identify open carts eligible for a recovery email — 24h
-   * idle, has captured email, has items, hasn't been emailed yet.
-   * Returns the cart contexts so the caller (typically the cron
-   * endpoint) can fire the emails and update recoveryEmailSentAt.
+   * Carts eligible for a recovery email: a checkout the customer started
+   * (so an email was captured) that lapsed unpaid — status `expired`,
+   * meaning its stock holds are already released — idle for
+   * `idleWindowMs`, not older than `maxAgeMs`, never emailed, with items,
+   * and with no paid order for the same email since the checkout began
+   * (the customer may have bought in another cart).
    *
-   * Excludes carts already flipped to abandoned by
-   * sweepAbandonedCarts (those are past the recovery window — a
-   * 30-day-old cart is unlikely to convert on a nudge).
+   * Open carts never carry an email (it is captured at checkout start,
+   * which moves the cart out of `open`), so they are not candidates.
+   * Ceiling: 50 per sweep, so a cold start does not burst the mailer.
    */
   async listCartsForRecoveryEmail(
     now: Date = new Date(),
     idleWindowMs = 24 * 60 * 60 * 1000,
+    maxAgeMs = 7 * 24 * 60 * 60 * 1000,
   ): Promise<
     Array<{
       cartId: string;
-      sessionId: string;
       email: string;
       items: ShopCartItemWithContext[];
       subtotalSatang: number;
     }>
   > {
     const cutoff = new Date(now.getTime() - idleWindowMs).toISOString();
-    // Candidates: open carts, updated before cutoff, with an email set,
-    // never emailed. Ceiling: 50 per sweep — an operator with many
-    // stale carts avoids a single-tick Resend burst.
-    const rows = await this.db
-      .select()
-      .from(shopCarts)
-      .where(
-        and(
-          eq(shopCarts.status, "open"),
-          isNull(shopCarts.recoveryEmailSentAt),
-          lt(shopCarts.updatedAt, cutoff),
-        ),
+    const oldest = new Date(now.getTime() - maxAgeMs).toISOString();
+    const { results: rows } = await this.d1
+      .prepare(
+        `SELECT c.id AS id, c.email AS email
+         FROM shop_carts c
+         WHERE c.status = 'expired'
+           AND c.email IS NOT NULL
+           AND c.recovery_email_sent_at IS NULL
+           AND c.updated_at < ?1
+           AND c.updated_at >= ?2
+           AND NOT EXISTS (
+             SELECT 1 FROM shop_orders o
+             WHERE lower(o.email) = lower(c.email)
+               AND o.financial_status IN ('paid', 'partially_refunded', 'refunded')
+               AND o.created_at >= coalesce(c.checkout_started_at, c.created_at)
+           )
+         ORDER BY c.updated_at
+         LIMIT 50`,
       )
-      .limit(50)
-      .all();
+      .bind(cutoff, oldest)
+      .all<{ id: string; email: string }>();
 
     const eligible: Array<{
       cartId: string;
-      sessionId: string;
       email: string;
       items: ShopCartItemWithContext[];
       subtotalSatang: number;
     }> = [];
-    for (const cart of rows) {
-      if (!cart.email) continue;
+    for (const cart of rows ?? []) {
       const items = await this.listCartItems(cart.id);
       if (items.length === 0) continue;
       const subtotal = items.reduce(
-        (sum, i) => sum + i.priceSatangAtAdd * i.quantity,
+        (sum, i) => sum + i.currentPriceSatang * i.quantity,
         0,
       );
       eligible.push({
         cartId: cart.id,
-        sessionId: cart.sessionId,
         email: cart.email,
         items,
         subtotalSatang: subtotal,
       });
     }
     return eligible;
+  }
+
+  /**
+   * Restore a recovered cart's items into `targetCartId` (the visitor's
+   * own current cart). Single-use: the source cart is retired with a
+   * conditional UPDATE first, so a second click — or a forwarded link —
+   * restores nothing. The visitor never takes over the old cart or its
+   * session; items are re-added at today's price, and lines that are no
+   * longer purchasable are skipped. Returns the number of lines restored,
+   * or null when the link was already used / the cart is not restorable.
+   */
+  async restoreRecoveredCart(
+    sourceCartId: string,
+    targetCartId: string,
+    now: Date = new Date(),
+  ): Promise<number | null> {
+    if (sourceCartId === targetCartId) return null;
+    const claim = await this.d1
+      .prepare(
+        `UPDATE shop_carts SET status = 'abandoned', updated_at = ?1
+         WHERE id = ?2 AND status = 'expired'
+           AND recovery_email_sent_at IS NOT NULL`,
+      )
+      .bind(now.toISOString(), sourceCartId)
+      .run();
+    if (((claim.meta as { changes?: number })?.changes ?? 0) === 0) {
+      return null;
+    }
+    const items = await this.db
+      .select({
+        variantId: shopCartItems.variantId,
+        quantity: shopCartItems.quantity,
+      })
+      .from(shopCartItems)
+      .where(eq(shopCartItems.cartId, sourceCartId))
+      .all();
+    let restored = 0;
+    for (const item of items) {
+      try {
+        await this.addItem({
+          cartId: targetCartId,
+          variantId: item.variantId,
+          quantity: item.quantity,
+        });
+        restored++;
+      } catch {
+        // Discontinued, sold out or over the per-line cap — skip the
+        // line rather than fail the whole restore.
+      }
+    }
+    return restored;
   }
 
   /** Mark a cart's recovery email as sent so the sweep skips it next tick. */

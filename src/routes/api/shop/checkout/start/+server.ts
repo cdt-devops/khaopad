@@ -38,6 +38,13 @@ import { track, buildEventContext } from "$lib/server/analytics/track";
 import { dispatchEvent } from "$lib/server/webhooks";
 import { requireSameOrigin } from "$lib/server/http/same-origin";
 import { grantOrderAccess } from "$lib/server/shop/order-access";
+import {
+  RATE_LIMITED_BODY,
+  SHOP_RATE_LIMITS,
+  clientIp,
+  hitRateLimit,
+  shopRateLimitsEnabled,
+} from "$lib/server/shop/rate-limit";
 import type { RequestHandler } from "./$types";
 
 /** KV key recording when the reservation sweep last ran. */
@@ -90,6 +97,19 @@ export const POST: RequestHandler = async ({
   if (originGuard) return originGuard;
   const env = platform?.env;
   if (!env) throw error(503, "Platform not ready");
+
+  // Every start reserves stock for 15 minutes and writes an order. Cap it
+  // per client so a script cannot keep real customers out of stock.
+  if (
+    shopRateLimitsEnabled(env) &&
+    !(await hitRateLimit(
+      env.DB,
+      SHOP_RATE_LIMITS.checkoutStart,
+      clientIp(request),
+    ))
+  ) {
+    return json(RATE_LIMITED_BODY, { status: 429 });
+  }
 
   const body = (await request.json().catch(() => null)) as {
     email?: string;

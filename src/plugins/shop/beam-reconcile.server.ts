@@ -28,6 +28,7 @@ import {
 import type { ChargeStatusResult } from "./payment";
 import { shopOrders } from "./schema-cart";
 import { canViewOrder } from "$lib/server/shop/order-access";
+import { orderEmailThrottle } from "$lib/server/shop/rate-limit";
 import type { AuthUser } from "$lib/server/auth/types";
 import type { Cookies } from "@sveltejs/kit";
 
@@ -192,6 +193,7 @@ export async function checkPendingForViewer(
     email: ctx.request.headers.get("x-order-email"),
     cookies: ctx.cookies,
     secret: ctx.env.BETTER_AUTH_SECRET,
+    throttle: orderEmailThrottle(ctx.env, ctx.request),
   });
   if (!allowed || !takeCheckSlot(order.id)) return { status: order.status };
   return reconcileBeamOrder(ctx, order);
