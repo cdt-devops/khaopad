@@ -1,3 +1,4 @@
+import { dbErrorMessage } from "$lib/db-error";
 /**
  * Abandoned-checkout recovery email.
  *
@@ -240,7 +241,7 @@ export async function sendAbandonedCartEmail(
     // eslint-disable-next-line no-console
     console.warn(
       `[shop.abandoned] recovery email for cart ${input.cartId} failed:`,
-      err instanceof Error ? err.message : err,
+      err instanceof Error ? dbErrorMessage(err) : err,
     );
     return false;
   }

@@ -1,3 +1,4 @@
+import { dbErrorMessage } from "$lib/db-error";
 /**
  * Confirm a pending Beam order by ASKING Beam, not only waiting for its
  * webhook (#218). Two callers:
@@ -120,7 +121,7 @@ export async function reconcileBeamOrder(
   } catch (err) {
     console.warn(
       `[shop.reconcile] ${order.orderNumber} check failed:`,
-      err instanceof Error ? err.message : err,
+      err instanceof Error ? dbErrorMessage(err) : err,
     );
     return { status: order.status };
   }

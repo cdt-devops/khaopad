@@ -1,3 +1,4 @@
+import { dbErrorMessage } from "$lib/db-error";
 /**
  * /admin/shop/discounts — discount code CRUD.
  *
@@ -161,7 +162,7 @@ export const actions: Actions = {
       };
     } catch (err) {
       return fail(400, {
-        error: err instanceof Error ? err.message : "Failed to create",
+        error: err instanceof Error ? dbErrorMessage(err) : "Failed to create",
       });
     }
   },

@@ -1,3 +1,4 @@
+import { dbErrorMessage } from "$lib/db-error";
 /**
  * Operator notifications (C4) — "a paid order just landed".
  *
@@ -165,7 +166,7 @@ export async function notifyNewOrder(
       // eslint-disable-next-line no-console
       console.warn(
         `[shop.notify] operator email for ${order.orderNumber} failed:`,
-        err instanceof Error ? err.message : err,
+        err instanceof Error ? dbErrorMessage(err) : err,
       );
     }
   }
@@ -175,7 +176,7 @@ export async function notifyNewOrder(
     // eslint-disable-next-line no-console
     console.warn(
       `[shop.notify] LINE Notify for ${order.orderNumber} failed:`,
-      err instanceof Error ? err.message : err,
+      err instanceof Error ? dbErrorMessage(err) : err,
     );
   }
   return { email, line };

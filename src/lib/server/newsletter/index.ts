@@ -1,3 +1,4 @@
+import { dbErrorMessage } from "$lib/db-error";
 /**
  * Newsletter helpers (v2.0b). Everything here is **optional** —
  * the public subscribe form, the CMS subscribers page, and the
@@ -100,7 +101,7 @@ export async function sendEmail(
   } catch (err) {
     return {
       ok: false,
-      reason: err instanceof Error ? err.message : String(err),
+      reason: err instanceof Error ? dbErrorMessage(err) : String(err),
     };
   }
 }

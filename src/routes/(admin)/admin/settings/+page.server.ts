@@ -1,3 +1,4 @@
+import { dbErrorMessage } from "$lib/db-error";
 import { error, fail, redirect } from "@sveltejs/kit";
 import { canManageSettings } from "$lib/server/auth/permissions";
 import { logAudit } from "$lib/server/audit";
@@ -267,7 +268,7 @@ export const actions: Actions = {
       });
     } catch (err) {
       return fail(500, {
-        error: err instanceof Error ? err.message : "Failed to save settings",
+        error: err instanceof Error ? dbErrorMessage(err) : "Failed to save settings",
       });
     }
 

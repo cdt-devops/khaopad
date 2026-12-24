@@ -1,3 +1,4 @@
+import { dbErrorMessage } from "$lib/db-error";
 import { error, fail, isRedirect, redirect } from "@sveltejs/kit";
 import { canManageTaxonomy } from "$lib/server/auth/permissions";
 import { logAudit } from "$lib/server/audit";
@@ -173,7 +174,7 @@ export const actions: Actions = {
       return fail(400, {
         error:
           err instanceof Error &&
-          /UNIQUE constraint failed: pages\.slug/.test(err.message)
+          /UNIQUE constraint failed: pages\.slug/.test(dbErrorMessage(err))
             ? `A page with this slug already exists. Change the title or set a different slug.`
             : err instanceof Error
               ? err.message

@@ -1,3 +1,4 @@
+import { dbErrorMessage } from "$lib/db-error";
 /**
  * GET /api/public/specs/facet/[attributeKey] — faceted filter / sort.
  *
@@ -138,7 +139,7 @@ export const GET: RequestHandler = async ({
     );
   } catch (err) {
     return json(
-      { error: err instanceof Error ? err.message : "Facet failed" },
+      { error: err instanceof Error ? dbErrorMessage(err) : "Facet failed" },
       { status: 400 },
     );
   }

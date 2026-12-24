@@ -1,3 +1,4 @@
+import { dbErrorMessage } from "$lib/db-error";
 /**
  * Back-in-stock notifications (v3.17, #160 Phase D4).
  *
@@ -360,7 +361,7 @@ export async function sendBackInStockConfirmation(
     // eslint-disable-next-line no-console
     console.warn(
       "[shop.bis] confirmation mail failed:",
-      err instanceof Error ? err.message : err,
+      err instanceof Error ? dbErrorMessage(err) : err,
     );
     return false;
   }
@@ -521,7 +522,7 @@ export async function notifyBackInStock(
         // eslint-disable-next-line no-console
         console.warn(
           `[shop.bis] restock mail to ${sub.email} failed:`,
-          err instanceof Error ? err.message : err,
+          err instanceof Error ? dbErrorMessage(err) : err,
         );
       }
     }
@@ -530,7 +531,7 @@ export async function notifyBackInStock(
     // eslint-disable-next-line no-console
     console.warn(
       `[shop.bis] notifyBackInStock(${variantId}) failed:`,
-      err instanceof Error ? err.message : err,
+      err instanceof Error ? dbErrorMessage(err) : err,
     );
     return 0;
   }

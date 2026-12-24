@@ -1,3 +1,4 @@
+import { dbErrorMessage } from "$lib/db-error";
 import { error, fail, redirect } from "@sveltejs/kit";
 import { drizzle } from "drizzle-orm/d1";
 import { eq } from "drizzle-orm";
@@ -98,7 +99,7 @@ export const actions: Actions = {
     } catch (err) {
       // Most common failure: email already in use (someone signed up
       // through /admin/signup with the same address before accepting).
-      const msg = err instanceof Error ? err.message : "Sign-up failed";
+      const msg = err instanceof Error ? dbErrorMessage(err) : "Sign-up failed";
       return fail(400, { error: msg });
     }
 

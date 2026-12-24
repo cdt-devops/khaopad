@@ -1,3 +1,4 @@
+import { dbErrorMessage } from "$lib/db-error";
 /**
  * BeamCheckout adapter — implements the PaymentProvider interface for
  * Thailand-first payment methods: PromptPay QR, credit/debit card,
@@ -425,7 +426,7 @@ export class BeamPaymentProvider implements PaymentProvider {
         paymentUrl: body.url,
       };
     } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
+      const message = err instanceof Error ? dbErrorMessage(err) : String(err);
       return { ok: false, code: "NETWORK_ERROR", message };
     }
   }
@@ -535,7 +536,7 @@ export class BeamPaymentProvider implements PaymentProvider {
           body.expiresAt,
       };
     } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
+      const message = err instanceof Error ? dbErrorMessage(err) : String(err);
       return { ok: false, code: "NETWORK_ERROR", message };
     }
   }
@@ -593,7 +594,7 @@ export class BeamPaymentProvider implements PaymentProvider {
       }
       return await this.getPaymentLinkStatus(providerChargeId);
     } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
+      const message = err instanceof Error ? dbErrorMessage(err) : String(err);
       return { ok: false, code: "NETWORK_ERROR", message };
     }
   }
@@ -741,7 +742,7 @@ export class BeamPaymentProvider implements PaymentProvider {
       }
       return { ok: true, providerRefundId: body.refundId };
     } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
+      const message = err instanceof Error ? dbErrorMessage(err) : String(err);
       return { ok: false, code: "NETWORK_ERROR", message };
     }
   }

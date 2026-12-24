@@ -1,3 +1,4 @@
+import { dbErrorMessage } from "$lib/db-error";
 /**
  * POST /api/shop/checkout/start — start checkout.
  *
@@ -97,7 +98,7 @@ async function opportunisticSweep(
     // eslint-disable-next-line no-console
     console.warn(
       "[shop.checkout] opportunistic sweep failed:",
-      err instanceof Error ? err.message : err,
+      err instanceof Error ? dbErrorMessage(err) : err,
     );
   }
 }

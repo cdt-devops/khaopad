@@ -1,3 +1,4 @@
+import { dbErrorMessage } from "$lib/db-error";
 /**
  * Remove a staff/customer account without tripping foreign keys.
  *
@@ -59,7 +60,7 @@ export async function deleteUserAccount(
     ]);
     return { ok: true };
   } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
+    const msg = dbErrorMessage(err);
     if (/FOREIGN KEY|constraint/i.test(msg)) {
       return {
         ok: false,

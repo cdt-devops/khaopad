@@ -1,3 +1,4 @@
+import { dbErrorMessage } from "$lib/db-error";
 /**
  * GET/POST /api/webhooks/cron/retry — webhook retry sweep (#113).
  *
@@ -48,7 +49,7 @@ async function run(
   } catch (err) {
     console.warn(
       "[webhooks.cron] prune failed:",
-      err instanceof Error ? err.message : err,
+      err instanceof Error ? dbErrorMessage(err) : err,
     );
   }
   return json({ ok: true, ...result, pruned, ms: Date.now() - startedAt });
