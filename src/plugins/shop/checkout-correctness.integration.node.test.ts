@@ -742,7 +742,19 @@ describe("route wiring", () => {
       "(www)/[locale]/checkout/+page.server.ts",
       "(www)/+layout.server.ts",
     ]) {
-      const src = routeSource(path);
+      let src = routeSource(path);
+      if (path === "(www)/[locale]/cart/+page.server.ts") {
+        // The one exception: a recovery-email link (?restore=<signed,
+        // single-use token>) copies items into the visitor's own cart,
+        // so that branch may create one. Only behind a valid token.
+        const start = src.indexOf("if (sourceCartId) {");
+        const end = src.indexOf("restoreRecoveredCart(", start);
+        expect(start, "restore branch is token-gated").toBeGreaterThan(-1);
+        expect(src.indexOf("verifyRestoreToken(")).toBeLessThan(start);
+        expect(src.indexOf(".ensureCart(")).toBeGreaterThan(start);
+        expect(src.indexOf(".ensureCart(")).toBeLessThan(end);
+        src = src.slice(0, start) + src.slice(end);
+      }
       expect(src, path).not.toMatch(/\.ensureCart\(/);
       expect(src, path).not.toMatch(/= ensureCartSession\(/);
     }

@@ -866,5 +866,7 @@
   "pagination_label": "การแบ่งหน้า",
   "pagination_prev": "ก่อนหน้า",
   "pagination_next": "ถัดไป",
-  "pagination_page_of": "หน้า {page} จาก {total}"
+  "pagination_page_of": "หน้า {page} จาก {total}",
+  "shop_bis_check_email": "เกือบเสร็จแล้ว — กรุณาตรวจสอบอีเมลและกดลิงก์เพื่อยืนยัน",
+  "shop_err_rate_limited": "ลองหลายครั้งเกินไป กรุณารอสักครู่แล้วลองใหม่"
 }

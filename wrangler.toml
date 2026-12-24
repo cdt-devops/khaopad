@@ -208,13 +208,16 @@ simple = { limit = 5, period = 10 }
 # /api/shop/checkout/start runs an opportunistic sweep (throttled via
 # the CONTENT_CACHE KV key `shop:lastSweepAt`) whenever the last sweep
 # is older than the 15-min reservation TTL. A scheduled caller is an
-# optimization: it also drives the abandoned-cart recovery emails on a
-# reliable schedule instead of piggybacking on checkout traffic.
+# optimization: it also drives the (opt-in) abandoned-cart recovery
+# emails on a reliable schedule instead of piggybacking on checkout
+# traffic.
 #
 # The endpoint /api/shop/cron/sweep runs `sweepExpiredReservations`
 # (15-min TTL) + `sweepAbandonedCarts` (30-day TTL) +
-# `expireStalePendingOrders` (see below). It is a plain HTTP
-# endpoint guarded by CRON_SECRET, so it needs an EXTERNAL caller: a
+# `expireStalePendingOrders` (see below), sends abandoned-checkout
+# recovery mail when enabled, and prunes rate-limit counters and
+# unconfirmed back-in-stock signups. It is a plain HTTP endpoint
+# guarded by CRON_SECRET, so it needs an EXTERNAL caller: a
 # Cloudflare [triggers] block alone does nothing, because this Worker
 # (built by adapter-cloudflare) has no `scheduled` handler. Any scheduler
 # that can send an HTTP request works — a small separate Worker with a
@@ -245,6 +248,24 @@ simple = { limit = 5, period = 10 }
 #     check out without a shipping address (and a method, when shipping
 #     zones are configured). Set this for stores whose physical goods
 #     are collected in person.
+#
+# Shop options for the public endpoints (all optional, set in [vars]):
+#
+#   SHOP_RATE_LIMITS = "off"
+#     Disables the D1-backed limiter on order lookup / email proofs,
+#     discount codes, checkout start + pay and back-in-stock signup.
+#     On by default; limits are in src/lib/server/shop/rate-limit.ts.
+#
+#   SHOP_BIS_DOUBLE_OPT_IN = "off"
+#     Back-in-stock signups are double opt-in by default: the address
+#     gets a confirmation link and no restock mail until it is clicked.
+#     "off" restores single opt-in.
+#
+#   SHOP_ABANDONED_CART_EMAILS = "on"
+#     Sends one recovery email for a checkout that lapsed unpaid (24h
+#     idle). Off by default — it mails an address captured at checkout,
+#     so make sure your checkout copy covers it. The link restores the
+#     items into the visitor's own cart via a signed, single-use token.
 
 # ──────────────────────────────────────
 # Anonymous install telemetry (#199) — OFF unless you opt in

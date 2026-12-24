@@ -67,11 +67,14 @@ async function runSweep(ctx: SettleContext) {
   // request per eligible cart, mark sent so the next tick skips.
   // Capped by listCartsForRecoveryEmail (50/tick) so a cold-start
   // catch-up doesn't burst Resend.
+  // Opt-in (SHOP_ABANDONED_CART_EMAILS=on) — see abandoned-cart-email.ts.
   let recoveryEmailsSent = 0;
   try {
-    const { sendAbandonedCartEmail } =
+    const { abandonedCartEmailsEnabled, sendAbandonedCartEmail } =
       await import("$plugins/shop/abandoned-cart-email");
-    const eligible = await svc.listCartsForRecoveryEmail(now);
+    const eligible = abandonedCartEmailsEnabled(env)
+      ? await svc.listCartsForRecoveryEmail(now)
+      : [];
     for (const cart of eligible) {
       // Mark before sending. If the send fails we've burned this cart's
       // one recovery attempt, which is the cheaper failure: marking
@@ -85,6 +88,22 @@ async function runSweep(ctx: SettleContext) {
     // eslint-disable-next-line no-console
     console.warn(
       "[shop.cron] recovery email pass failed:",
+      err instanceof Error ? err.message : err,
+    );
+  }
+
+  // Housekeeping: stale rate-limit counters and back-in-stock signups
+  // that were never confirmed.
+  try {
+    const { pruneRateLimits } = await import("$lib/server/shop/rate-limit");
+    const { pruneUnconfirmedBackInStock } =
+      await import("$plugins/shop/back-in-stock");
+    await pruneRateLimits(env.DB, now.getTime());
+    await pruneUnconfirmedBackInStock(env.DB, now);
+  } catch (err) {
+    // eslint-disable-next-line no-console
+    console.warn(
+      "[shop.cron] prune pass failed:",
       err instanceof Error ? err.message : err,
     );
   }
