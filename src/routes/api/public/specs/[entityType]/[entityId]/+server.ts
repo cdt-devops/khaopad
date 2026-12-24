@@ -103,7 +103,10 @@ export const GET: RequestHandler = async ({
     );
   } catch (err) {
     return json(
-      { error: err instanceof Error ? dbErrorMessage(err) : "Failed to load specs" },
+      {
+        error:
+          err instanceof Error ? dbErrorMessage(err) : "Failed to load specs",
+      },
       { status: 400 },
     );
   }

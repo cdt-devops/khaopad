@@ -116,8 +116,7 @@ function timingSafeEqual(a: string, b: string): boolean {
 }
 
 export type TonbabVerifyResult =
-  | { ok: true }
-  | { ok: false; code: "MISSING_SIGNATURE" | "INVALID_SIGNATURE" };
+  { ok: true } | { ok: false; code: "MISSING_SIGNATURE" | "INVALID_SIGNATURE" };
 
 /**
  * Verify `X-Tonbab-Signature` against the raw request body. Strips a

@@ -101,7 +101,10 @@ export const actions: Actions = {
       await setSecret(env, key, value.trim(), locals.user!.id);
     } catch (err) {
       return fail(500, {
-        error: err instanceof Error ? dbErrorMessage(err) : "Failed to store secret.",
+        error:
+          err instanceof Error
+            ? dbErrorMessage(err)
+            : "Failed to store secret.",
       });
     }
 

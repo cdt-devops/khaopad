@@ -20,8 +20,7 @@ export const ALLOWED_UPLOAD_PREFIXES = [
 ];
 
 export type UploadProblem =
-  | { kind: "too_large"; maxBytes: number }
-  | { kind: "type"; type: string };
+  { kind: "too_large"; maxBytes: number } | { kind: "type"; type: string };
 
 export function checkUpload(file: {
   size: number;

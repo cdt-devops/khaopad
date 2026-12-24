@@ -40,11 +40,7 @@
  */
 
 export type SourceChannel =
-  | "direct"
-  | "organic_search"
-  | "social"
-  | "referral"
-  | "internal";
+  "direct" | "organic_search" | "social" | "referral" | "internal";
 
 export const SOURCE_CHANNELS: readonly SourceChannel[] = [
   "direct",

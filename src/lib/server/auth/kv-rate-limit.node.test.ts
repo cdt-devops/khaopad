@@ -136,9 +136,9 @@ describe("createKvRateLimitStorage", () => {
       expiresAt: Infinity,
     });
 
-    expect((await storage.consume("1.2.3.4|/sign-in/email", RULE)).allowed).toBe(
-      true,
-    );
+    expect(
+      (await storage.consume("1.2.3.4|/sign-in/email", RULE)).allowed,
+    ).toBe(true);
   });
 
   it("writes with a TTL >= KV's 60s minimum and >= the longest 60s window", async () => {

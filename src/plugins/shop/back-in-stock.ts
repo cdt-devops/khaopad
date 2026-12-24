@@ -490,9 +490,7 @@ export async function notifyBackInStock(
       const productUrl = siteLink(siteUrl, `/${locale}/products/${ctx.slug}`);
       const unsubUrl = sub.token ? unsubscribeUrl(siteUrl, sub.token) : null;
       const subject =
-        locale === "th"
-          ? `${title} กลับมามีของแล้ว`
-          : `${title} is back in stock`;
+        locale === "th" ? `${title} กลับมามีของแล้ว` : `${title} is back in stock`;
       try {
         const res = await fetch("https://api.resend.com/emails", {
           method: "POST",

@@ -22,8 +22,7 @@
  * valid URL cannot bounce a delivery somewhere these rules would refuse.
  */
 export type WebhookUrlResult =
-  | { ok: true; url: string }
-  | { ok: false; error: string };
+  { ok: true; url: string } | { ok: false; error: string };
 
 export interface WebhookUrlOptions {
   /** Accept plain `http:` (local development / legacy rows). */

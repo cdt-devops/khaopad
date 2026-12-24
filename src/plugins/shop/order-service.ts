@@ -105,20 +105,12 @@ import { formatSatang, type Satang } from "./money";
 // ─── Types ──────────────────────────────────────────────────
 
 export type OrderFinancialStatus =
-  | "pending"
-  | "paid"
-  | "partially_refunded"
-  | "refunded"
-  | "cancelled";
+  "pending" | "paid" | "partially_refunded" | "refunded" | "cancelled";
 
 export type OrderFulfillmentStatus = "unfulfilled" | "fulfilled" | "delivered";
 
 export type OrderReturnStatus =
-  | null
-  | "requested"
-  | "approved"
-  | "received"
-  | "resolved";
+  null | "requested" | "approved" | "received" | "resolved";
 
 /**
  * Emitter for shop domain events (#113). The service never imports the

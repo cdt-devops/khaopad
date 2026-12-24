@@ -147,7 +147,8 @@ export const actions: Actions = {
       await locals.content.updatePage(params.id, update);
     } catch (err) {
       return fail(400, {
-        error: err instanceof Error ? dbErrorMessage(err) : "Failed to save page",
+        error:
+          err instanceof Error ? dbErrorMessage(err) : "Failed to save page",
         values: {
           titleEn,
           bodyEn,

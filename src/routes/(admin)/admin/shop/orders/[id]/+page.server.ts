@@ -281,8 +281,7 @@ export const actions: Actions = {
     const fd = await request.formData();
     const amountStr = String(fd.get("amount") ?? "").trim();
     const kind = String(fd.get("kind") ?? "refund_partial") as
-      | "refund_full"
-      | "refund_partial";
+      "refund_full" | "refund_partial";
     const reason = String(fd.get("reason") ?? "").trim() || undefined;
     // #110: form-supplied idempotency key (minted in `load`). A resent
     // form replays the same key → single ledger row.

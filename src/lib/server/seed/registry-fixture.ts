@@ -85,8 +85,7 @@ export interface ResolvedEdge {
 }
 
 export type FixtureValidation =
-  | { ok: true; fixture: ResolvedFixture }
-  | { ok: false; errors: string[] };
+  { ok: true; fixture: ResolvedFixture } | { ok: false; errors: string[] };
 
 /**
  * Deterministic ids so re-running the seed is idempotent. Readable and

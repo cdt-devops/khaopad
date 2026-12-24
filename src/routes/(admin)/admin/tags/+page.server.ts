@@ -52,7 +52,8 @@ export const actions: Actions = {
       });
     } catch (err) {
       return fail(400, {
-        error: err instanceof Error ? dbErrorMessage(err) : "Failed to create tag",
+        error:
+          err instanceof Error ? dbErrorMessage(err) : "Failed to create tag",
         values: { nameEn, nameTh, slugInput },
       });
     }

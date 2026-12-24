@@ -16,8 +16,7 @@ import * as schema from "$lib/server/content/schema";
 type Db = DrizzleD1Database<typeof schema>;
 
 export type DeleteUserResult =
-  | { ok: true }
-  | { ok: false; status: 400 | 500; error: string };
+  { ok: true } | { ok: false; status: 400 | 500; error: string };
 
 export async function findDeleteBlockers(
   db: Db,

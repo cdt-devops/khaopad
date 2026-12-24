@@ -408,7 +408,8 @@ async function sendOnce(
     );
   } catch (err) {
     // No answer at all (DNS, TLS, reset, timeout): retryable.
-    responseExcerpt = err instanceof Error ? dbErrorMessage(err).slice(0, 256) : null;
+    responseExcerpt =
+      err instanceof Error ? dbErrorMessage(err).slice(0, 256) : null;
     outcome = { kind: "retryable" };
   }
   return {

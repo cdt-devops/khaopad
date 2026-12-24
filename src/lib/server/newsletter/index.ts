@@ -155,8 +155,7 @@ export function buildDigestEmail(args: {
         `• ${a.title}\n  ${args.origin}/${args.locale}/blog/${a.slug}${a.excerpt ? "\n  " + a.excerpt : ""}`,
     )
     .join("\n\n");
-  const unsubLabel =
-    args.locale === "th" ? "ยกเลิกการรับข่าวสาร" : "Unsubscribe";
+  const unsubLabel = args.locale === "th" ? "ยกเลิกการรับข่าวสาร" : "Unsubscribe";
   const html = `<!doctype html><html><body style="font-family: -apple-system, sans-serif; line-height: 1.5; max-width: 560px; margin: 2em auto; padding: 0 1em">
     <h2 style="margin: 0 0 1em">${escapeHtml(args.siteName)}</h2>
     <ul style="list-style: none; padding: 0; margin: 0">${itemsHtml}</ul>

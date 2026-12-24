@@ -794,11 +794,7 @@ export interface PageFilter {
 // items pointing at internal entities or custom URLs.
 
 export type NavigationItemKind =
-  | "article"
-  | "category"
-  | "tag"
-  | "page"
-  | "custom";
+  "article" | "category" | "tag" | "page" | "custom";
 
 export interface NavigationItemRecord {
   id: string;
@@ -953,11 +949,7 @@ export interface WebhookDeliveryRecord {
  * change because we store them as JSON.
  */
 export type ApiKeyScope =
-  | "articles:read"
-  | "categories:read"
-  | "tags:read"
-  | "pages:read"
-  | "*:read";
+  "articles:read" | "categories:read" | "tags:read" | "pages:read" | "*:read";
 
 export interface ApiKeyRecord {
   id: string;

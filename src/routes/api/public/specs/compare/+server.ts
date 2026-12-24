@@ -90,7 +90,9 @@ export const GET: RequestHandler = async ({
     );
   } catch (err) {
     return json(
-      { error: err instanceof Error ? dbErrorMessage(err) : "Comparison failed" },
+      {
+        error: err instanceof Error ? dbErrorMessage(err) : "Comparison failed",
+      },
       { status: 400 },
     );
   }

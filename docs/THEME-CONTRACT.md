@@ -135,13 +135,7 @@ type SitemapSourceEntry = {
   path: string; // site-relative, starts with "/"
   lastmod?: string;
   changefreq?:
-    | "always"
-    | "hourly"
-    | "daily"
-    | "weekly"
-    | "monthly"
-    | "yearly"
-    | "never";
+    "always" | "hourly" | "daily" | "weekly" | "monthly" | "yearly" | "never";
   priority?: number;
   alternates?: Partial<Record<Locale, string>>; // locale -> path or absolute URL; emitted as xhtml:link hreflang
 };

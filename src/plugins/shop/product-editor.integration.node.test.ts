@@ -125,9 +125,7 @@ describe("upsertLocalization", () => {
     });
     const product = await svc.getProduct(productId);
     expect(product!.localizations["th"].title).toBe("เสื้อยืดพรีเมียม");
-    expect(ftsTitles(productId).map((r) => r.title)).toContain(
-      "เสื้อยืดพรีเมียม",
-    );
+    expect(ftsTitles(productId).map((r) => r.title)).toContain("เสื้อยืดพรีเมียม");
   });
 
   it("clearing a non-English title removes the row AND its index entry", async () => {
