@@ -143,11 +143,15 @@ describe("nav registration is gated at RENDER, not at registration", () => {
 describe("the shop's /admin/reports item is gated too", () => {
   const shopIndex = read("../../plugins/shop/index.ts");
 
-  it("tags the owning plugin on the item in the CORE 'main' group", () => {
-    // Hiding the "shop" GROUP does not hide an item registered into a
-    // core group, so the item carries its own owner.
-    const block = shopIndex.slice(shopIndex.indexOf('registerNavItem("main"'));
-    expect(block).toContain('"/admin/reports"');
-    expect(block.slice(0, block.indexOf("});"))).toMatch(/plugin:\s*"shop"/);
+  it("lives in the shop group and still tags its owning plugin", () => {
+    // The redesigned nav (admin redesign PR1) moved Reports from the core
+    // "main" group into the shop group, so hiding the group hides it.
+    // The item keeps its own owner tag as well: if it is ever moved back
+    // into a core group, hiding the "shop" GROUP would not hide it.
+    const block = shopIndex.slice(shopIndex.indexOf('href: "/admin/reports"'));
+    expect(shopIndex.indexOf('href: "/admin/reports"')).toBeGreaterThan(
+      shopIndex.indexOf('id: "shop"'),
+    );
+    expect(block.slice(0, block.indexOf("}"))).toMatch(/plugin:\s*"shop"/);
   });
 });

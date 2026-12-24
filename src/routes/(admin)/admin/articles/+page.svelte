@@ -8,15 +8,16 @@
 	import { formatDate } from '$lib/utils';
 	import { Button } from '$lib/components/ui';
 	import {
-		PageShell,
-		PageHeader,
+		Page,
 		DataTable,
 		TableToolbar,
 		StatusBadge,
+		EmptyState,
+		confirmAction,
+		toast,
 		type Column,
 		type SortDirection
 	} from '$lib/components/admin';
-	import { FileText } from 'lucide-svelte';
 	import PageNav from '$lib/components/PageNav.svelte';
 	import type { ArticleRecord } from '$lib/server/content/types';
 
@@ -81,7 +82,7 @@
 {/snippet}
 
 {#snippet statusCell(article: ArticleRecord)}
-	<StatusBadge status={article.status} label={statusLabel(article.status)} />
+	<StatusBadge domain="content" status={article.status} />
 {/snippet}
 
 {#snippet languagesCell(article: ArticleRecord)}
@@ -98,12 +99,25 @@
 	<form
 		method="POST"
 		action="?/delete"
-		use:enhance={({ cancel }) => {
-			if (!confirm(m.cms_delete_confirm())) {
+		use:enhance={async ({ cancel }) => {
+			const name =
+				article.localizations.en?.title ?? article.localizations.th?.title ?? article.slug;
+			const ok = await confirmAction({
+				title: m.admin_delete_named_confirm({ name }),
+				body: m.cms_delete_confirm(),
+				confirmLabel: m.cms_delete(),
+				tone: 'critical'
+			});
+			if (!ok) {
 				cancel();
 				return;
 			}
-			return async ({ update }) => update();
+			return async ({ result, update }) => {
+				await update();
+				if (result.type === 'success' || result.type === 'redirect') {
+					toast.success(m.admin_toast_deleted({ name }));
+				}
+			};
 		}}
 		class="inline"
 	>
@@ -118,12 +132,11 @@
 	<title>{m.cms_articles()} — {m.cms_app_name()}</title>
 </svelte:head>
 
-<PageShell width="wide">
-	<PageHeader title={m.cms_articles()} icon={FileText}>
-		{#snippet actions()}
-			<Button href={resolve('/(admin)/admin/articles/new')}>{m.cms_new_article()}</Button>
-		{/snippet}
-	</PageHeader>
+<Page
+	width="wide"
+	title={m.cms_articles()}
+	primaryAction={{ label: m.cms_new_article(), href: resolve('/(admin)/admin/articles/new') }}
+>
 
 	<TableToolbar searchPlaceholder={m.cms_search_articles()} {filters} />
 
@@ -140,11 +153,21 @@
 				A search that matches nothing must not read as "you have no
 				articles" — that looks like data loss rather than a filter.
 			-->
-			<p class="text-muted-foreground">
-				{data.search || data.status ? m.admin_no_results() : m.cms_no_articles()}
-			</p>
+			{#if data.search || data.status}
+				<p class="text-sm text-muted-foreground">{m.admin_no_results()}</p>
+			{:else}
+				<EmptyState
+					class="border-0"
+					title={m.cms_no_articles()}
+					description={m.admin_articles_empty_body()}
+				>
+					{#snippet action()}
+						<Button href={resolve('/(admin)/admin/articles/new')}>{m.cms_new_article()}</Button>
+					{/snippet}
+				</EmptyState>
+			{/if}
 		{/snippet}
 	</DataTable>
 
 	<PageNav page={data.page} totalPages={data.totalPages} class="mt-4" />
-</PageShell>
+</Page>

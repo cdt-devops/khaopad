@@ -13,6 +13,7 @@
 import { CircleHelp } from "lucide-svelte";
 import { defineKhaopadPlugin } from "$lib/plugins/types";
 import { registerNavGroup } from "$lib/components/admin/sidebar-nav";
+import * as m from "$lib/paraglide/messages";
 import { registerWebhookEvent } from "$lib/plugins/webhook-events";
 
 // Module-load registration: side effects run when this file is imported
@@ -23,7 +24,7 @@ registerWebhookEvent("hello.pinged");
 
 registerNavGroup({
   id: "hello",
-  title: () => "Plugins",
+  title: m.admin_nav_group_plugins,
   items: [
     {
       href: "/admin/hello",

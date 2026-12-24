@@ -33,10 +33,8 @@
 	import * as m from '$lib/paraglide/messages';
 	import { getLocale } from '$lib/paraglide/runtime';
 	import { Badge, Button, Card, CardContent, CardHeader, CardTitle } from '$lib/components/ui';
-	import { LayoutDashboard } from 'lucide-svelte';
 	import {
-		PageShell,
-		PageHeader,
+		Page,
 		StatusBadge,
 		MetricTile,
 		EmptyState,
@@ -136,23 +134,20 @@
 	<title>{m.cms_dashboard()} — {m.cms_app_name()}</title>
 </svelte:head>
 
-<PageShell width="wide">
-	<PageHeader
-		title={m.cms_dashboard()}
-		description={m.cms_dashboard_welcome()}
-		icon={LayoutDashboard}
-	>
-		{#snippet actions()}
-			{#if stats.newThisWeek > 0}
-				<Badge variant="secondary">
-					{m.cms_dashboard_new_this_week({ count: stats.newThisWeek })}
-				</Badge>
-			{/if}
-			<Button href={resolve('/(admin)/admin/articles/new')}>
-				{m.cms_quick_new_article()}
-			</Button>
-		{/snippet}
-	</PageHeader>
+<!--
+	One primary action in the header. The "new this week" count moved out
+	of the header (it was a solid black pill that read as a button); the
+	Published tile below carries it.
+-->
+<Page
+	width="wide"
+	title={m.cms_dashboard()}
+	description={m.cms_dashboard_welcome()}
+	primaryAction={{
+		label: m.cms_quick_new_article(),
+		href: resolve('/(admin)/admin/articles/new'),
+	}}
+>
 
 	{#if isFreshInstall}
 		<!--
@@ -175,7 +170,7 @@
 					{m.cms_dashboard_needs_you()}
 				</h2>
 
-				<div class="grid gap-4 lg:grid-cols-3">
+				<div class="grid gap-4 [&>*]:min-w-0 lg:grid-cols-3">
 					<!-- Drafts -->
 					<Card>
 						<CardHeader class="pb-3">
@@ -302,7 +297,7 @@
 					{m.cms_dashboard_reach()}
 				</h2>
 
-				<div class="grid gap-4 lg:grid-cols-3">
+				<div class="grid gap-4 [&>*]:min-w-0 lg:grid-cols-3">
 					<!-- Headline number + trend -->
 					<Card class="lg:col-span-2">
 						<CardContent class="space-y-4 p-4 sm:p-6">
@@ -356,6 +351,9 @@
 						<MetricTile
 							label={m.cms_stat_published()}
 							value={stats.published}
+							hint={stats.newThisWeek > 0
+								? m.cms_dashboard_new_this_week({ count: stats.newThisWeek })
+								: undefined}
 							href={resolve('/(admin)/admin/articles')}
 						/>
 						<MetricTile
@@ -443,7 +441,7 @@
 						/>
 					</div>
 
-					<div class="grid gap-4 lg:grid-cols-2">
+					<div class="grid gap-4 [&>*]:min-w-0 lg:grid-cols-2">
 						<Card>
 							<CardHeader class="pb-3">
 								<CardTitle class="flex items-center justify-between text-sm">
@@ -473,8 +471,8 @@
 														<div class="truncate text-sm font-medium">{order.orderNumber}</div>
 														<div class="truncate text-xs text-muted-foreground">{order.email}</div>
 													</div>
-													<StatusBadge status={order.financialStatus} />
-													<span class="text-sm tabular-nums">
+													<StatusBadge domain="payment" status={order.financialStatus} class="shrink-0" />
+													<span class="shrink-0 text-sm tabular-nums">
 														{formatSatang(order.totalSatang as Satang)}
 													</span>
 												</a>
@@ -538,7 +536,7 @@
 					{m.cms_dashboard_reference()}
 				</h2>
 
-				<div class="grid gap-4 lg:grid-cols-2">
+				<div class="grid gap-4 [&>*]:min-w-0 lg:grid-cols-2">
 					<!--
 						Coverage only when a locale is behind. A permanently
 						full green bar teaches the eye to skip this region.
@@ -636,7 +634,7 @@
 												<span class="truncate font-medium">
 													{row.actorName ?? row.actorEmail ?? m.cms_dashboard_unknown_actor()}
 												</span>
-												<Badge variant={actionVariant(row.action)} class="text-[10px]">
+												<Badge variant={actionVariant(row.action)} class="text-xs">
 													{row.action}
 												</Badge>
 												<span class="truncate text-muted-foreground">{entityLabel(row)}</span>
@@ -654,4 +652,4 @@
 			</section>
 		</div>
 	{/if}
-</PageShell>
+</Page>

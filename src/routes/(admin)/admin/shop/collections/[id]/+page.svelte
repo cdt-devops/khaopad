@@ -118,7 +118,7 @@
 		]}
 	>
 		{#snippet actions()}
-			<StatusBadge status={collection.status} />
+			<StatusBadge domain="product" status={collection.status} />
 		{/snippet}
 	</PageHeader>
 
@@ -268,7 +268,7 @@
 								/>
 								<span>{p.title}</span>
 								{#if p.status !== 'active'}
-									<StatusBadge status={p.status} class="ml-auto" />
+									<StatusBadge domain="product" status={p.status} class="ml-auto" />
 								{/if}
 							</label>
 						{/each}

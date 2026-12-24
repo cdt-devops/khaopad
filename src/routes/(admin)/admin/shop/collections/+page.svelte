@@ -53,7 +53,7 @@
 {/snippet}
 
 {#snippet statusCell(c: Collection)}
-	<StatusBadge status={c.status} />
+	<StatusBadge domain="product" status={c.status} />
 {/snippet}
 
 <svelte:head><title>{m.shop_admin_collections()} — {m.cms_app_name()}</title></svelte:head>

@@ -23,6 +23,7 @@
 import { Star } from "lucide-svelte";
 import { defineKhaopadPlugin } from "$lib/plugins/types";
 import { registerNavItem } from "$lib/components/admin/sidebar-nav";
+import * as m from "$lib/paraglide/messages";
 import { registerWebhookEvent } from "$lib/plugins/webhook-events";
 
 // Module-load registration — see hello/index.ts for the rationale
@@ -31,7 +32,7 @@ registerWebhookEvent("review.approved");
 
 registerNavItem("shop", {
   href: "/admin/reviews",
-  label: () => "Reviews",
+  label: m.admin_reviews_title,
   icon: Star,
   // Editors moderate reviews, same trust level as comment moderation.
   roles: ["super_admin", "admin", "editor"],

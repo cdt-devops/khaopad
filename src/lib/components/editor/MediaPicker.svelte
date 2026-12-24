@@ -57,7 +57,7 @@
 		role="presentation"
 	>
 		<div
-			class="bg-background border border-border rounded-lg shadow-xl max-w-3xl w-full max-h-[80vh] flex flex-col"
+			class="bg-card border border-border rounded-lg shadow-xl max-w-3xl w-full max-h-[80vh] flex flex-col"
 			onclick={(e) => e.stopPropagation()}
 			role="dialog"
 			aria-modal="true"
@@ -105,11 +105,11 @@
 										class="w-full h-full flex flex-col items-center justify-center bg-muted text-muted-foreground p-2 text-center"
 									>
 										<span class="text-xs font-mono truncate w-full">{media.filename}</span>
-										<span class="text-[10px] mt-1">{media.mimeType}</span>
+										<span class="text-xs mt-1">{media.mimeType}</span>
 									</div>
 								{/if}
 								<span
-									class="absolute inset-x-0 bottom-0 bg-black/60 text-white text-[10px] px-1 py-0.5 truncate opacity-0 group-hover:opacity-100"
+									class="absolute inset-x-0 bottom-0 bg-black/60 text-white text-xs px-1 py-0.5 truncate opacity-0 group-hover:opacity-100"
 								>
 									{media.filename}
 								</span>
