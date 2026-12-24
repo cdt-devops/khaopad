@@ -126,10 +126,10 @@ export async function canViewOrder(input: {
   }
   if (!orderEmail || !norm(email)) return false;
   const rule = SHOP_RATE_LIMITS.orderEmailFailures;
-  if (throttle && (await isRateLimited(throttle.db, rule, throttle.ip))) {
+  if (throttle && (await isRateLimited(throttle.store, rule, throttle.ip))) {
     return false;
   }
   if (norm(email) === orderEmail) return true;
-  if (throttle) await hitRateLimit(throttle.db, rule, throttle.ip);
+  if (throttle) await hitRateLimit(throttle.store, rule, throttle.ip);
   return false;
 }
