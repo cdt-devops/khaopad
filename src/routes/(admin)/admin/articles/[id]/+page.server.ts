@@ -1,3 +1,4 @@
+import { background } from "$lib/server/background";
 import { error, fail, redirect } from "@sveltejs/kit";
 import {
   canDeleteArticle,
@@ -5,6 +6,7 @@ import {
   canPublish,
 } from "$lib/server/auth/permissions";
 import { logAudit, type AuditAction } from "$lib/server/audit";
+import { requireAuthor } from "$lib/server/auth/require";
 import { AnalyticsService } from "$lib/server/analytics";
 import { dispatchEvent } from "$lib/server/webhooks";
 import { slugify } from "$lib/utils";
@@ -22,7 +24,7 @@ import {
 } from "$lib/server/admin/editor-form";
 
 export const load: PageServerLoad = async ({ locals, params, platform }) => {
-  if (!locals.user) throw redirect(302, "/admin/login");
+  requireAuthor(locals);
   const article = await locals.content.getArticle(params.id);
   if (!article) throw error(404, "Article not found");
   if (!canEditArticle(locals.user, article.authorId)) {
@@ -110,11 +112,6 @@ export const load: PageServerLoad = async ({ locals, params, platform }) => {
     productChoices,
   };
 };
-
-function requireAuthor(locals: App.Locals) {
-  if (!locals.user) throw redirect(302, "/admin/login");
-  return locals.user;
-}
 
 export const actions: Actions = {
   saveProductRefs: async ({ request, locals, params, platform }) => {
@@ -404,15 +401,21 @@ export const actions: Actions = {
     // row for every attempt, success or fail.
     if (existing.status !== nextStatus) {
       if (nextStatus === "published") {
-        void dispatchEvent(locals.content, {
-          event: "article.publish",
-          payload: { id: params.id, slug: existing.slug },
-        });
+        background(
+          platform,
+          dispatchEvent(locals.content, {
+            event: "article.publish",
+            payload: { id: params.id, slug: existing.slug },
+          }),
+        );
       } else if (existing.status === "published") {
-        void dispatchEvent(locals.content, {
-          event: "article.unpublish",
-          payload: { id: params.id, slug: existing.slug },
-        });
+        background(
+          platform,
+          dispatchEvent(locals.content, {
+            event: "article.unpublish",
+            payload: { id: params.id, slug: existing.slug },
+          }),
+        );
       }
     }
     return { ok: true };
@@ -446,10 +449,13 @@ export const actions: Actions = {
         { slug: existing.slug },
       );
     }
-    void dispatchEvent(locals.content, {
-      event: next === "published" ? "article.publish" : "article.unpublish",
-      payload: { id: params.id, slug: existing.slug },
-    });
+    background(
+      platform,
+      dispatchEvent(locals.content, {
+        event: next === "published" ? "article.publish" : "article.unpublish",
+        payload: { id: params.id, slug: existing.slug },
+      }),
+    );
     return { ok: true, status: next };
   },
 
@@ -468,10 +474,13 @@ export const actions: Actions = {
         slug: existing.slug,
       });
     }
-    void dispatchEvent(locals.content, {
-      event: "article.delete",
-      payload: { id: params.id, slug: existing.slug },
-    });
+    background(
+      platform,
+      dispatchEvent(locals.content, {
+        event: "article.delete",
+        payload: { id: params.id, slug: existing.slug },
+      }),
+    );
     throw redirect(303, "/admin/articles");
   },
 };

@@ -1,3 +1,4 @@
+import { background } from "$lib/server/background";
 import { toLocale, SUPPORTED_LOCALES } from "$lib/i18n";
 import { canonicalUrl, resolveOrigin, type PageSeo } from "$lib/seo";
 import { trackView, logSearch } from "$lib/server/analytics";
@@ -45,12 +46,19 @@ export const load: PageServerLoad = async ({
   let searchHits = null;
 
   if (q) {
-    searchHits = await locals.content.searchArticles(q, {
-      locale,
-      onlyPublished: true,
-      onlyPublishedStatus: true,
-      limit: 30,
-    });
+    // A search failure is an empty result, not a 500 (public input;
+    // matches /search).
+    searchHits = await locals.content
+      .searchArticles(q, {
+        locale,
+        onlyPublished: true,
+        onlyPublishedStatus: true,
+        limit: 30,
+      })
+      .catch((err) => {
+        console.error("blog: article search failed", err);
+        return [];
+      });
 
     // Hydrate matched articles to ArticleRecord. Order by FTS rank
     // (already returned by searchArticles), de-duped by article id
@@ -130,13 +138,19 @@ export const load: PageServerLoad = async ({
   // analytics consent — but only the page-view counter is consent-gated.
   if (platform?.env?.DB) {
     const consent = parseConsent(cookies.get(CONSENT_COOKIE));
-    void trackView(
-      platform.env.DB,
-      { path: url.pathname, kind: "blog_index" },
-      consent,
+    background(
+      platform,
+      trackView(
+        platform.env.DB,
+        { path: url.pathname, kind: "blog_index" },
+        consent,
+      ),
     );
     if (q) {
-      void logSearch(platform.env.DB, q, articles.items.length === 0);
+      background(
+        platform,
+        logSearch(platform.env.DB, q, articles.items.length === 0),
+      );
     }
   }
 

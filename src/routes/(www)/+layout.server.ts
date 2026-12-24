@@ -1,9 +1,10 @@
-import { CONSENT_COOKIE, parseConsent } from "$lib/consent";
 import { loadNavigation, navItemHref } from "$lib/server/content/navigation";
 import type { Locale } from "$lib/server/content/types";
 import { CartService } from "$plugins/shop/cart-service";
 import { readCartSession } from "$plugins/shop/cart-cookie";
 import { resolveFeedUrl } from "$plugins/careers/service";
+import { publicSiteSettings } from "$lib/server/public-settings";
+import { CLOUDFLARE_WEB_ANALYTICS_CSP } from "$lib/server/http/csp";
 import type { LayoutServerLoad } from "./$types";
 
 export const load: LayoutServerLoad = async ({
@@ -13,7 +14,20 @@ export const load: LayoutServerLoad = async ({
   depends,
 }) => {
   const siteSettings = await locals.content.getSettings().catch(() => null);
-  const consent = parseConsent(cookies.get(CONSENT_COOKIE));
+  // Never read the consent cookie (or any other per-visitor value that
+  // ends up in the page) here for rendering. Cookieless responses are
+  // edge-cached by URL and served to everyone, so the SSR output must
+  // be the same for every visitor. The browser reads its own consent
+  // cookie after hydration (see +layout.svelte, readConsentCookie).
+  // Requests that DO carry a consent/cart/session cookie are sent
+  // `private, no-store` by the cache policy, so the cart badge below
+  // never reaches a shared cache. See $lib/server/http/cache-policy.ts.
+
+  // The Web Analytics beacon needs its two origins in the CSP; add them
+  // only when a token is configured.
+  if (siteSettings?.cfaToken) {
+    locals.cspAdditions = CLOUDFLARE_WEB_ANALYTICS_CSP;
+  }
 
   // Only offer the cookie banner's "learn more" link when a privacy page
   // actually exists. The href used to be hardcoded, so every install
@@ -80,8 +94,9 @@ export const load: LayoutServerLoad = async ({
 
   return {
     locale: locals.locale,
-    siteSettings,
-    consent,
+    // Only the keys public components read; never secrets such as
+    // newsletter.resendKey or operator contact details.
+    siteSettings: publicSiteSettings(siteSettings),
     hasPrivacyPage,
     hasCareers,
     cartItemCount,

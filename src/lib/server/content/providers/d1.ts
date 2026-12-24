@@ -2,6 +2,7 @@ import { drizzle, type DrizzleD1Database } from "drizzle-orm/d1";
 import { and, desc, eq, gte, inArray, isNull, lte, or, sql } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { generateSlugFromTitle, slugify } from "$lib/utils";
+import { safeNavUrl } from "$lib/safe-url";
 import { QueryCache } from "../query/cache";
 import * as schema from "../schema";
 
@@ -69,7 +70,14 @@ import type {
   WebhookUpdateInput,
   WebhookEvent,
   WebhookDeliveryRecord,
+  RateLimitWindow,
 } from "../types";
+
+/** Rows changed by a D1 `run()` (0 when the result has no meta). */
+function changedRows(res: unknown): number {
+  const meta = (res as { meta?: { changes?: number } } | null)?.meta;
+  return typeof meta?.changes === "number" ? meta.changes : 0;
+}
 
 export class D1ContentProvider implements ContentProvider {
   private db: DrizzleD1Database<typeof schema>;
@@ -377,6 +385,12 @@ export class D1ContentProvider implements ContentProvider {
    * parser. Power users can opt into the raw syntax by including a
    * double quote, parenthesis, or asterisk.
    *
+   * Raw syntax comes straight from public `?q=` input, so it is often
+   * not valid FTS5 (`"unbalanced`, `foo AND`, `NEAR(`). When MATCH
+   * rejects it the search is retried with every term quoted
+   * ({@link quoteFtsTerms}), and if that also fails the result is
+   * empty — a malformed query is a "no results" page, never a 500.
+   *
    * The visibility filters (locale / onlyPublished / onlyPublishedStatus)
    * apply via a JOIN against `articles` so we don't leak draft/scheduled
    * content via search results.
@@ -394,7 +408,25 @@ export class D1ContentProvider implements ContentProvider {
     const ftsQuery = looksAdvanced
       ? trimmed
       : `"${trimmed.replace(/"/g, '""')}"`;
+    if (!looksAdvanced) return this.runSearch(ftsQuery, opts, trimmed);
+    try {
+      return await this.runSearch(ftsQuery, opts, trimmed);
+    } catch {
+      const fallback = quoteFtsTerms(trimmed);
+      if (!fallback) return [];
+      try {
+        return await this.runSearch(fallback, opts, trimmed);
+      } catch {
+        return [];
+      }
+    }
+  }
 
+  private async runSearch(
+    ftsQuery: string,
+    opts: SearchOptions,
+    trimmed: string,
+  ): Promise<SearchHit[]> {
     const limit = Math.max(1, Math.min(opts.limit ?? 20, 100));
     const localeFilter = {
       fts: opts.locale ? sql`AND fts.locale = ${opts.locale}` : sql``,
@@ -1546,7 +1578,7 @@ export class D1ContentProvider implements ContentProvider {
       labels: JSON.stringify(data.labels),
       kind: data.kind,
       targetId: data.targetId ?? null,
-      customUrl: data.customUrl ?? null,
+      customUrl: checkedNavUrl(data.customUrl),
     });
     const row = await this.db
       .select()
@@ -1567,7 +1599,8 @@ export class D1ContentProvider implements ContentProvider {
       updateFields.labels = JSON.stringify(data.labels);
     if (data.kind !== undefined) updateFields.kind = data.kind;
     if (data.targetId !== undefined) updateFields.targetId = data.targetId;
-    if (data.customUrl !== undefined) updateFields.customUrl = data.customUrl;
+    if (data.customUrl !== undefined)
+      updateFields.customUrl = checkedNavUrl(data.customUrl);
     await this.db
       .update(schema.navigationItems)
       .set(updateFields)
@@ -1782,6 +1815,35 @@ export class D1ContentProvider implements ContentProvider {
       ipHash: data.ipHash ?? null,
       status: "new",
     });
+    return (await this.getFormSubmission(id))!;
+  }
+
+  async createFormSubmissionWithinLimit(
+    data: {
+      formId: string;
+      data: Record<string, string>;
+      ipHash?: string;
+    },
+    limit: RateLimitWindow,
+  ): Promise<FormSubmissionRecord | null> {
+    if (!data.ipHash) return this.createFormSubmission(data);
+    const id = nanoid();
+    const now = new Date();
+    const cutoff = new Date(
+      now.getTime() - limit.windowSeconds * 1000,
+    ).toISOString();
+    // INSERT … SELECT … WHERE (count) < max: D1 runs each statement
+    // atomically, so a burst of parallel submissions cannot all read
+    // "under the limit" before any of them inserts.
+    const res = await this.db.run(sql`
+      INSERT INTO form_submissions (id, form_id, data, ip_hash, submitted_at, status)
+      SELECT ${id}, ${data.formId}, ${JSON.stringify(data.data)}, ${data.ipHash},
+             ${now.toISOString()}, 'new'
+       WHERE (SELECT COUNT(*) FROM form_submissions
+               WHERE form_id = ${data.formId}
+                 AND ip_hash = ${data.ipHash}
+                 AND submitted_at >= ${cutoff}) < ${limit.max}`);
+    if (!changedRows(res)) return null;
     return (await this.getFormSubmission(id))!;
   }
 
@@ -2063,6 +2125,30 @@ export class D1ContentProvider implements ContentProvider {
       ipHash: data.ipHash ?? null,
       // status defaults to 'pending' via schema default
     });
+    return (await this.getComment(id))!;
+  }
+
+  async createCommentWithinLimit(
+    data: CommentCreateInput,
+    limit: RateLimitWindow,
+  ): Promise<CommentRecord | null> {
+    if (!data.ipHash) return this.createComment(data);
+    const id = nanoid();
+    const now = new Date();
+    const cutoff = new Date(
+      now.getTime() - limit.windowSeconds * 1000,
+    ).toISOString();
+    // Same single-statement check-and-insert as form submissions.
+    const res = await this.db.run(sql`
+      INSERT INTO comments (id, article_id, parent_id, author_name, author_email, body, status, ip_hash, submitted_at)
+      SELECT ${id}, ${data.articleId}, ${data.parentId ?? null}, ${data.authorName},
+             ${data.authorEmail}, ${data.body}, 'pending', ${data.ipHash},
+             ${now.toISOString()}
+       WHERE (SELECT COUNT(*) FROM comments
+               WHERE article_id = ${data.articleId}
+                 AND ip_hash = ${data.ipHash}
+                 AND submitted_at >= ${cutoff}) < ${limit.max}`);
+    if (!changedRows(res)) return null;
     return (await this.getComment(id))!;
   }
 
@@ -2400,4 +2486,41 @@ async function sha256Hex(input: string): Promise<string> {
   return Array.from(new Uint8Array(buf))
     .map((b) => b.toString(16).padStart(2, "0"))
     .join("");
+}
+
+/**
+ * A custom navigation URL as stored: null stays null, anything else must
+ * pass {@link safeNavUrl} (relative path, http(s), mailto:, tel:). The
+ * admin form checks first with a friendly message; this is the backstop
+ * for every other caller.
+ */
+function checkedNavUrl(value: string | null | undefined): string | null {
+  if (value == null || value.trim() === "") return null;
+  const safe = safeNavUrl(value);
+  if (!safe) throw new Error("Navigation URL is not allowed");
+  return safe;
+}
+
+/**
+ * FTS5 query with every whitespace-separated term quoted, so FTS5
+ * operators in the input are matched as text. A trailing `*` on a term
+ * is kept as a prefix match. Double quotes and the grouping parentheses
+ * are dropped: with the trigram tokenizer (migration 0041) punctuation
+ * inside a phrase is matched literally, so `"(fried"` would only find
+ * the literal text "(fried". Null when nothing searchable is left.
+ *
+ *   `foo AND`      → `"foo" "AND"`
+ *   `"unbalanced`  → `"unbalanced"`
+ *   `NEAR( khao*`  → `"NEAR" "khao"*`
+ */
+export function quoteFtsTerms(input: string): string | null {
+  const terms: string[] = [];
+  for (const raw of input.split(/\s+/)) {
+    const noQuotes = raw.replace(/["()]/g, "");
+    const prefix = /[^*]\*+$/.test(noQuotes);
+    const core = noQuotes.replace(/\*+$/, "").replace(/^\*+/, "");
+    if (!core) continue;
+    terms.push(`"${core}"${prefix ? "*" : ""}`);
+  }
+  return terms.length ? terms.join(" ") : null;
 }
