@@ -255,16 +255,23 @@
       "breakpoints": true
     },
     {
-      "idx": 40,
+      "idx": 39,
       "version": "6",
       "when": 1786291260000,
+      "tag": "0039_shop_rate_limits_bis_optin",
+      "breakpoints": true
+    },
+    {
+      "idx": 40,
+      "version": "6",
+      "when": 1786291320000,
       "tag": "0040_fk_indexes",
       "breakpoints": true
     },
     {
       "idx": 41,
       "version": "6",
-      "when": 1786291320000,
+      "when": 1786291380000,
       "tag": "0041_articles_fts_trigram",
       "breakpoints": true
     }
