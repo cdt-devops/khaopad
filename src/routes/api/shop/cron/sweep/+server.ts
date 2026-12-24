@@ -1,3 +1,4 @@
+import { dbErrorMessage } from "$lib/db-error";
 /**
  * GET/POST /api/shop/cron/sweep — reservation + abandoned-cart sweep.
  *
@@ -42,7 +43,7 @@ async function runSweep(ctx: SettleContext) {
   } catch (err) {
     console.warn(
       "[shop.cron] reconcile pass failed:",
-      err instanceof Error ? err.message : err,
+      err instanceof Error ? dbErrorMessage(err) : err,
     );
   }
   const releasedReservations = await svc.sweepExpiredReservations(now);
@@ -59,7 +60,7 @@ async function runSweep(ctx: SettleContext) {
   } catch (err) {
     console.warn(
       "[shop.cron] pending-order expiry failed:",
-      err instanceof Error ? err.message : err,
+      err instanceof Error ? dbErrorMessage(err) : err,
     );
   }
 
@@ -88,7 +89,7 @@ async function runSweep(ctx: SettleContext) {
     // eslint-disable-next-line no-console
     console.warn(
       "[shop.cron] recovery email pass failed:",
-      err instanceof Error ? err.message : err,
+      err instanceof Error ? dbErrorMessage(err) : err,
     );
   }
 
@@ -104,7 +105,7 @@ async function runSweep(ctx: SettleContext) {
     // eslint-disable-next-line no-console
     console.warn(
       "[shop.cron] prune pass failed:",
-      err instanceof Error ? err.message : err,
+      err instanceof Error ? dbErrorMessage(err) : err,
     );
   }
 

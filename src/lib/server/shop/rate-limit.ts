@@ -1,3 +1,4 @@
+import { dbErrorMessage } from "$lib/db-error";
 /**
  * Durable rate limiting for the guest-facing shop endpoints.
  *
@@ -161,7 +162,7 @@ export async function hitRateLimit(
   } catch (err) {
     console.warn(
       `[shop.rate-limit] ${rule.bucket} check failed — failing open:`,
-      err instanceof Error ? err.message : err,
+      err instanceof Error ? dbErrorMessage(err) : err,
     );
     return true;
   }

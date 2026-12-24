@@ -1,3 +1,4 @@
+import { dbErrorMessage } from "$lib/db-error";
 /**
  * Durable fixed-window throttle for public endpoints that send mail or
  * write rows on behalf of an anonymous caller.
@@ -56,7 +57,7 @@ export async function claimThrottleSlot(
     // eslint-disable-next-line no-console
     console.warn(
       "[throttle] claim failed — failing open:",
-      err instanceof Error ? err.message : err,
+      err instanceof Error ? dbErrorMessage(err) : err,
     );
     return true;
   }

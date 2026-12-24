@@ -1,5 +1,6 @@
 # Security headers for STATIC files served straight from Workers Assets
-# (/_app/*, /favicon.png, anything else in static/). These responses
+# (/_app/*, /favicon.png, anything else in static/). It lives in the
+# project root: adapter-cloudflare 6 refuses static/_headers. These responses
 # never reach the Worker, so hooks.server.ts cannot add headers to them.
 # Keep the values in step with SECURITY_HEADERS_STATIC in src/hooks.server.ts,
 # which covers every response the Worker renders.

@@ -1,3 +1,4 @@
+import { dbErrorMessage } from "$lib/db-error";
 /**
  * Run work after the response without letting the Worker drop it.
  *
@@ -29,7 +30,7 @@ export function background(
     // eslint-disable-next-line no-console
     console.warn(
       "[background] task failed:",
-      err instanceof Error ? err.message : err,
+      err instanceof Error ? dbErrorMessage(err) : err,
     );
   });
   const waitUntil = platform?.context?.waitUntil;

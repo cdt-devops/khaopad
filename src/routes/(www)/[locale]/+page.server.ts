@@ -80,11 +80,9 @@ export const load: PageServerLoad = async ({
   // locale falls back to en; null tells the page to use its Paraglide
   // defaults (site_name / site_description).
   const heroTitle = settings?.homepageHeroTitle as
-    | Partial<Record<Locale, string>>
-    | undefined;
+    Partial<Record<Locale, string>> | undefined;
   const heroSubtitle = settings?.homepageHeroSubtitle as
-    | Partial<Record<Locale, string>>
-    | undefined;
+    Partial<Record<Locale, string>> | undefined;
 
   // Deployment-owned data (setHomeLoader) — namespaced under `deployment`
   // and spread FIRST so it can never overwrite an engine key. Absent when no

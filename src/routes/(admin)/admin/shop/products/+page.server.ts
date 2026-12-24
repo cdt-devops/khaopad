@@ -47,10 +47,7 @@ export const load: PageServerLoad = async ({ locals, platform, url }) => {
   if (!env) throw error(503, "Platform not ready");
   const svc = new ShopService(env.DB);
   const statusFilter = url.searchParams.get("status") as
-    | "draft"
-    | "active"
-    | "archived"
-    | null;
+    "draft" | "active" | "archived" | null;
   let products = await svc.listProducts({
     status: statusFilter ?? undefined,
     limit: 100,

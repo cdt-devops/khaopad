@@ -100,8 +100,7 @@ function insertUser(id: string, email: string, role: string) {
 const roleOf = (email: string) =>
   (
     sqlite.prepare("SELECT role FROM users WHERE email = ?").get(email) as
-      | { role: string }
-      | undefined
+      { role: string } | undefined
   )?.role ?? null;
 
 const count = (sql: string, ...args: unknown[]) =>

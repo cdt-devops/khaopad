@@ -1,3 +1,4 @@
+import { dbErrorMessage } from "$lib/db-error";
 /**
  * Back-in-stock notifications (v3.17, #160 Phase D4).
  *
@@ -360,7 +361,7 @@ export async function sendBackInStockConfirmation(
     // eslint-disable-next-line no-console
     console.warn(
       "[shop.bis] confirmation mail failed:",
-      err instanceof Error ? err.message : err,
+      err instanceof Error ? dbErrorMessage(err) : err,
     );
     return false;
   }
@@ -489,9 +490,7 @@ export async function notifyBackInStock(
       const productUrl = siteLink(siteUrl, `/${locale}/products/${ctx.slug}`);
       const unsubUrl = sub.token ? unsubscribeUrl(siteUrl, sub.token) : null;
       const subject =
-        locale === "th"
-          ? `${title} กลับมามีของแล้ว`
-          : `${title} is back in stock`;
+        locale === "th" ? `${title} กลับมามีของแล้ว` : `${title} is back in stock`;
       try {
         const res = await fetch("https://api.resend.com/emails", {
           method: "POST",
@@ -521,7 +520,7 @@ export async function notifyBackInStock(
         // eslint-disable-next-line no-console
         console.warn(
           `[shop.bis] restock mail to ${sub.email} failed:`,
-          err instanceof Error ? err.message : err,
+          err instanceof Error ? dbErrorMessage(err) : err,
         );
       }
     }
@@ -530,7 +529,7 @@ export async function notifyBackInStock(
     // eslint-disable-next-line no-console
     console.warn(
       `[shop.bis] notifyBackInStock(${variantId}) failed:`,
-      err instanceof Error ? err.message : err,
+      err instanceof Error ? dbErrorMessage(err) : err,
     );
     return 0;
   }

@@ -1,3 +1,4 @@
+import { dbErrorMessage } from "$lib/db-error";
 /**
  * Order service — lifecycle management for orders.
  *
@@ -104,20 +105,12 @@ import { formatSatang, type Satang } from "./money";
 // ─── Types ──────────────────────────────────────────────────
 
 export type OrderFinancialStatus =
-  | "pending"
-  | "paid"
-  | "partially_refunded"
-  | "refunded"
-  | "cancelled";
+  "pending" | "paid" | "partially_refunded" | "refunded" | "cancelled";
 
 export type OrderFulfillmentStatus = "unfulfilled" | "fulfilled" | "delivered";
 
 export type OrderReturnStatus =
-  | null
-  | "requested"
-  | "approved"
-  | "received"
-  | "resolved";
+  null | "requested" | "approved" | "received" | "resolved";
 
 /**
  * Emitter for shop domain events (#113). The service never imports the
@@ -392,7 +385,7 @@ export class OrderService {
       // eslint-disable-next-line no-console
       console.error(
         `[shop.order] event emitter failed for '${event}':`,
-        err instanceof Error ? err.message : err,
+        err instanceof Error ? dbErrorMessage(err) : err,
       );
     }
   }
@@ -423,7 +416,7 @@ export class OrderService {
       // eslint-disable-next-line no-console
       console.error(
         `[shop.order] timeline write failed for '${input.kind}' on ${input.orderId}:`,
-        err instanceof Error ? err.message : err,
+        err instanceof Error ? dbErrorMessage(err) : err,
       );
     }
   }
@@ -604,7 +597,7 @@ export class OrderService {
         });
         break;
       } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
+        const msg = dbErrorMessage(err);
         if (msg.includes("UNIQUE") && msg.includes("order_number")) {
           attempts++;
           orderNumber = await nextOrderNumber(this.d1, now);
@@ -795,7 +788,7 @@ export class OrderService {
         });
         break;
       } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
+        const msg = dbErrorMessage(err);
         if (msg.includes("UNIQUE") && msg.includes("order_number")) {
           attempts++;
           orderNumber = await nextOrderNumber(this.d1, now);
@@ -1016,7 +1009,7 @@ export class OrderService {
   ): Promise<void> {
     console.error(
       `[shop.order] inventory commit failed for paid order ${order.orderNumber}${variantId ? ` variant ${variantId}` : ""}:`,
-      err instanceof Error ? err.message : err,
+      err instanceof Error ? dbErrorMessage(err) : err,
     );
     await this.logEvent({
       orderId: order.id,
@@ -1187,7 +1180,7 @@ export class OrderService {
     } catch (err) {
       console.error(
         `[shop.order] flipping the cart for paid order ${order.orderNumber} failed:`,
-        err instanceof Error ? err.message : err,
+        err instanceof Error ? dbErrorMessage(err) : err,
       );
     }
 
@@ -1207,7 +1200,7 @@ export class OrderService {
       } catch (err) {
         console.error(
           `[shop.order] recording the discount use for ${order.orderNumber} failed:`,
-          err instanceof Error ? err.message : err,
+          err instanceof Error ? dbErrorMessage(err) : err,
         );
       }
     }
@@ -1238,7 +1231,7 @@ export class OrderService {
       // receipt and notification (a throw here would lose them for good).
       console.error(
         `[shop.order] reloading paid order ${order.orderNumber} failed:`,
-        err instanceof Error ? err.message : err,
+        err instanceof Error ? dbErrorMessage(err) : err,
       );
       hydrated = { ...paidOrder, items: items ?? [], adjustments: [] };
     }
@@ -1793,7 +1786,7 @@ export class OrderService {
     } catch (err) {
       // Concurrent duplicate hit the UNIQUE partial index — resolve as
       // a replay of whichever writer won.
-      const msg = err instanceof Error ? err.message : String(err);
+      const msg = dbErrorMessage(err);
       if (msg.includes("UNIQUE") && msg.includes("idempotency_key")) {
         const winner = await findByKey();
         if (winner) return asReplay(winner);

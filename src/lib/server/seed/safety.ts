@@ -20,8 +20,7 @@
  */
 
 export type SeedTarget =
-  | { ok: true; remote: boolean; dbName: string }
-  | { ok: false; error: string };
+  { ok: true; remote: boolean; dbName: string } | { ok: false; error: string };
 
 export const DEFAULT_LOCAL_DB = "khaopad-db";
 

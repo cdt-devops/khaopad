@@ -1,3 +1,4 @@
+import { dbErrorMessage } from "$lib/db-error";
 /**
  * Cart service — session-cookie-scoped, wired to inventory reservation
  * primitives. Called by:
@@ -221,7 +222,7 @@ export class CartService {
     } catch (err) {
       // Two first requests of one session racing: the UNIQUE (session,
       // status) index lets one insert win — use the winner's cart.
-      const msg = err instanceof Error ? err.message : String(err);
+      const msg = dbErrorMessage(err);
       if (msg.includes("UNIQUE")) {
         const winner = await this.selectOpenCart(input.sessionId);
         if (winner && this.belongsToRequester(winner, input.userId)) {
@@ -1104,7 +1105,7 @@ export class CartService {
     } catch (err) {
       // The session already started a new open cart (an add-to-cart
       // landed meanwhile): retire this one instead of colliding.
-      const msg = err instanceof Error ? err.message : String(err);
+      const msg = dbErrorMessage(err);
       if (!msg.includes("UNIQUE")) throw err;
       await this.d1
         .prepare(

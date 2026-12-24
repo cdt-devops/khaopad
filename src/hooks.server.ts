@@ -1,3 +1,4 @@
+import { dbErrorMessage } from "$lib/db-error";
 import type { Handle } from "@sveltejs/kit";
 import { sequence } from "@sveltejs/kit/hooks";
 import { dev } from "$app/environment";
@@ -137,7 +138,7 @@ const bindingsHook: Handle = async ({ event, resolve }) => {
     event.locals.configurationError = null;
     event.locals.configurationMissing = [];
   } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
+    const msg = dbErrorMessage(err);
     event.locals.platformReady = false;
     event.locals.configurationError = `Failed to initialize services: ${msg}`;
     event.locals.configurationMissing = ["initialization"];

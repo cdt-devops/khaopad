@@ -1,3 +1,4 @@
+import { dbErrorMessage } from "$lib/db-error";
 /**
  * POST /api/shop/checkout/pay — create a payment charge for a pending order.
  *
@@ -198,7 +199,7 @@ export const POST: RequestHandler = async ({
     } catch (err) {
       console.warn(
         `[shop.pay] could not extend holds for ${order.orderNumber}:`,
-        err instanceof Error ? err.message : err,
+        err instanceof Error ? dbErrorMessage(err) : err,
       );
     }
   };
@@ -218,7 +219,7 @@ export const POST: RequestHandler = async ({
     } catch (err) {
       console.error(
         `[shop.pay] could not verify stock holds for ${order.orderNumber}:`,
-        err instanceof Error ? err.message : err,
+        err instanceof Error ? dbErrorMessage(err) : err,
       );
       return json(
         {
@@ -326,7 +327,7 @@ export const POST: RequestHandler = async ({
       // eslint-disable-next-line no-console
       console.warn(
         `[shop.pay] QR charge threw for ${order.orderNumber}, falling back to hosted link:`,
-        err instanceof Error ? err.message : err,
+        err instanceof Error ? dbErrorMessage(err) : err,
       );
     }
   }

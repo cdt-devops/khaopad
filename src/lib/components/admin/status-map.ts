@@ -22,12 +22,7 @@
 import * as m from "$lib/paraglide/messages";
 
 export type BadgeTone =
-  | "neutral"
-  | "info"
-  | "success"
-  | "attention"
-  | "warning"
-  | "critical";
+  "neutral" | "info" | "success" | "attention" | "warning" | "critical";
 
 /** Progress dot for staged states (Polaris: incomplete / partial / complete). */
 export type BadgeProgress = "incomplete" | "partial" | "complete";

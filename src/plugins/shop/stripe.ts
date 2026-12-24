@@ -1,3 +1,4 @@
+import { dbErrorMessage } from "$lib/db-error";
 /**
  * Stripe adapter — the second PaymentProvider (#160 E-3, #116),
  * covering card payments where Beam's hosted link is not wanted.
@@ -238,7 +239,7 @@ export class StripePaymentProvider implements PaymentProvider {
       }
       return { ok: true, providerChargeId: body.id, paymentUrl: body.url };
     } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
+      const message = err instanceof Error ? dbErrorMessage(err) : String(err);
       return { ok: false, code: "NETWORK_ERROR", message };
     }
   }
@@ -299,7 +300,7 @@ export class StripePaymentProvider implements PaymentProvider {
       }
       return { ok: true, providerRefundId: body.id };
     } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
+      const message = err instanceof Error ? dbErrorMessage(err) : String(err);
       return { ok: false, code: "NETWORK_ERROR", message };
     }
   }

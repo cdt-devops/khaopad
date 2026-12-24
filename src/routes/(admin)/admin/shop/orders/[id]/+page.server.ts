@@ -1,3 +1,4 @@
+import { dbErrorMessage } from "$lib/db-error";
 /**
  * /admin/shop/orders/[id] — admin order detail + lifecycle actions.
  *
@@ -280,8 +281,7 @@ export const actions: Actions = {
     const fd = await request.formData();
     const amountStr = String(fd.get("amount") ?? "").trim();
     const kind = String(fd.get("kind") ?? "refund_partial") as
-      | "refund_full"
-      | "refund_partial";
+      "refund_full" | "refund_partial";
     const reason = String(fd.get("reason") ?? "").trim() || undefined;
     // #110: form-supplied idempotency key (minted in `load`). A resent
     // form replays the same key → single ledger row.
@@ -417,7 +417,7 @@ export const actions: Actions = {
       // eslint-disable-next-line no-console
       console.error(
         `[admin.order] return refund-hook failed for ${params.id}:`,
-        err instanceof Error ? err.message : err,
+        err instanceof Error ? dbErrorMessage(err) : err,
       );
     }
     // Fire refund analytics event. Admin action, so context uses the

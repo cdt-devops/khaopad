@@ -28,13 +28,7 @@
 import type { Locale } from "$lib/server/content/types";
 
 export type SitemapChangefreq =
-  | "always"
-  | "hourly"
-  | "daily"
-  | "weekly"
-  | "monthly"
-  | "yearly"
-  | "never";
+  "always" | "hourly" | "daily" | "weekly" | "monthly" | "yearly" | "never";
 
 export type SitemapSourceEntry = {
   /** Site-relative path, e.g. `/en/brands/acme`. */

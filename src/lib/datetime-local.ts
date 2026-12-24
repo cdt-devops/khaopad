@@ -49,8 +49,7 @@ export function localInputOffset(local: string | null | undefined): number {
 }
 
 export type ParsedDateTimeLocal =
-  | { ok: true; iso: string | null }
-  | { ok: false };
+  { ok: true; iso: string | null } | { ok: false };
 
 /**
  * Convert a datetime-local value plus the browser's `getTimezoneOffset()`

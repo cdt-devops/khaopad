@@ -1,3 +1,4 @@
+import { dbErrorMessage } from "$lib/db-error";
 /**
  * GET /api/public/specs/[entityType]/[entityId] — one entity's datasheet.
  *
@@ -102,7 +103,10 @@ export const GET: RequestHandler = async ({
     );
   } catch (err) {
     return json(
-      { error: err instanceof Error ? err.message : "Failed to load specs" },
+      {
+        error:
+          err instanceof Error ? dbErrorMessage(err) : "Failed to load specs",
+      },
       { status: 400 },
     );
   }

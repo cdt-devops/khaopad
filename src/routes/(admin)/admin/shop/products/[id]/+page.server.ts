@@ -206,9 +206,7 @@ export const actions: Actions = {
     if (!env) return fail(503, { error: "Platform not ready" });
     const fd = await request.formData();
     const status = String(fd.get("status") ?? "") as
-      | "draft"
-      | "active"
-      | "archived";
+      "draft" | "active" | "archived";
     if (!["draft", "active", "archived"].includes(status)) {
       return fail(400, { error: "Invalid status" });
     }

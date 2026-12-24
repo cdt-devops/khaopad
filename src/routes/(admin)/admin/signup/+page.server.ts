@@ -1,3 +1,4 @@
+import { dbErrorMessage } from "$lib/db-error";
 import { error, redirect } from "@sveltejs/kit";
 import {
   claimFirstSuperAdmin,
@@ -55,7 +56,7 @@ export const actions: Actions = {
     } catch (err) {
       return {
         ok: false,
-        error: err instanceof Error ? err.message : "Sign-up failed",
+        error: err instanceof Error ? dbErrorMessage(err) : "Sign-up failed",
       };
     }
 

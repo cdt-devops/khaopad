@@ -1,3 +1,4 @@
+import { dbErrorMessage } from "$lib/db-error";
 /**
  * /admin/shop/discounts — discount code CRUD.
  *
@@ -77,9 +78,7 @@ export const actions: Actions = {
     // qualifying checkout; best-of arbitration in checkout/start).
     const method = String(fd.get("method") ?? "code") as "code" | "automatic";
     const kind = String(fd.get("kind") ?? "") as
-      | "fixed_satang"
-      | "percent"
-      | "free_shipping";
+      "fixed_satang" | "percent" | "free_shipping";
     const valueBaht = String(fd.get("value_baht") ?? "").trim();
     const valuePercent = Number(String(fd.get("value_percent") ?? "").trim());
     const maxRedemptions = Number(
@@ -161,7 +160,7 @@ export const actions: Actions = {
       };
     } catch (err) {
       return fail(400, {
-        error: err instanceof Error ? err.message : "Failed to create",
+        error: err instanceof Error ? dbErrorMessage(err) : "Failed to create",
       });
     }
   },

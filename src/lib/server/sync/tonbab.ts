@@ -1,3 +1,4 @@
+import { dbErrorMessage } from "$lib/db-error";
 /**
  * Tonbab commerce sync — inbound half (#160 Phase E-1).
  *
@@ -115,8 +116,7 @@ function timingSafeEqual(a: string, b: string): boolean {
 }
 
 export type TonbabVerifyResult =
-  | { ok: true }
-  | { ok: false; code: "MISSING_SIGNATURE" | "INVALID_SIGNATURE" };
+  { ok: true } | { ok: false; code: "MISSING_SIGNATURE" | "INVALID_SIGNATURE" };
 
 /**
  * Verify `X-Tonbab-Signature` against the raw request body. Strips a
@@ -296,7 +296,7 @@ async function writeSyncLog(
     // eslint-disable-next-line no-console
     console.error(
       `[sync.tonbab] sync_log write failed:`,
-      err instanceof Error ? err.message : err,
+      err instanceof Error ? dbErrorMessage(err) : err,
     );
   }
 }
@@ -439,7 +439,7 @@ async function processUpsert(
         // eslint-disable-next-line no-console
         console.error(
           `[sync.tonbab] on-hand deduction failed for SKU ${item.sku}:`,
-          err instanceof Error ? err.message : err,
+          err instanceof Error ? dbErrorMessage(err) : err,
         );
       }
     }
@@ -672,7 +672,7 @@ export async function processTonbabSync(
           (order as { externalId?: string | null }).externalId ?? null,
         action: String((order as { action?: unknown }).action ?? "?"),
         ok: false,
-        error: err instanceof Error ? err.message : String(err),
+        error: err instanceof Error ? dbErrorMessage(err) : String(err),
       };
     }
     results.push(result);

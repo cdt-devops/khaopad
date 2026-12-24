@@ -1,3 +1,4 @@
+import { dbErrorMessage } from "$lib/db-error";
 /**
  * GET /api/public/specs/compare — side-by-side comparison table.
  *
@@ -89,7 +90,9 @@ export const GET: RequestHandler = async ({
     );
   } catch (err) {
     return json(
-      { error: err instanceof Error ? err.message : "Comparison failed" },
+      {
+        error: err instanceof Error ? dbErrorMessage(err) : "Comparison failed",
+      },
       { status: 400 },
     );
   }

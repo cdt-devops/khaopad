@@ -1,3 +1,4 @@
+import { dbErrorMessage } from "$lib/db-error";
 import { error, fail, redirect } from "@sveltejs/kit";
 import { canManageTaxonomy } from "$lib/server/auth/permissions";
 import { logAudit } from "$lib/server/audit";
@@ -55,7 +56,10 @@ export const actions: Actions = {
       });
     } catch (err) {
       return fail(400, {
-        error: err instanceof Error ? err.message : "Failed to create category",
+        error:
+          err instanceof Error
+            ? dbErrorMessage(err)
+            : "Failed to create category",
         values: { nameEn, nameTh, descEn, descTh, slugInput },
       });
     }
@@ -93,7 +97,7 @@ export const actions: Actions = {
       });
     } catch (err) {
       return fail(400, {
-        error: err instanceof Error ? err.message : "Failed to update",
+        error: err instanceof Error ? dbErrorMessage(err) : "Failed to update",
       });
     }
     if (platform?.env?.DB && locals.user) {

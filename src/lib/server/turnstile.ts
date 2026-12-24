@@ -21,8 +21,7 @@ export const TURNSTILE_VERIFY_URL =
 const MAX_TOKEN_LENGTH = 2048;
 
 export type TurnstileResult =
-  | { ok: true }
-  | { ok: false; reason: "missing" | "invalid" | "unavailable" };
+  { ok: true } | { ok: false; reason: "missing" | "invalid" | "unavailable" };
 
 export async function verifyTurnstile(
   secret: string,

@@ -1,3 +1,4 @@
+import { dbErrorMessage } from "$lib/db-error";
 /**
  * Shop CRUD service.
  *
@@ -724,7 +725,7 @@ export class ShopService {
         publishedAt,
       });
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
+      const msg = dbErrorMessage(err);
       if (msg.includes("UNIQUE") && msg.includes("shop_products.slug")) {
         throw new ShopValidationError(
           `A product with slug "${slug}" already exists.`,
@@ -1097,7 +1098,7 @@ export class ShopService {
         .set(set)
         .where(eq(shopProductVariants.id, variantId));
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
+      const msg = dbErrorMessage(err);
       if (msg.includes("UNIQUE") && msg.includes("sku")) {
         throw new ShopValidationError(
           `SKU "${set.sku}" is already used by another variant.`,

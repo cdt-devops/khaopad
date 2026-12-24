@@ -180,8 +180,7 @@ const products: SeedProduct[] = [
     titleTh: "เสื้อยืดคอตตอนใส่ประจำวัน",
     descEn:
       "Soft combed cotton in a relaxed cut. Pre-shrunk, so it fits the same after the first wash.",
-    descTh:
-      "ผ้าคอตตอนหวีนุ่ม ทรงสบาย ผ่านการหดตัวมาแล้ว ซักครั้งแรกก็ยังใส่พอดี",
+    descTh: "ผ้าคอตตอนหวีนุ่ม ทรงสบาย ผ่านการหดตัวมาแล้ว ซักครั้งแรกก็ยังใส่พอดี",
     options: [
       {
         name: "Size",
@@ -535,8 +534,7 @@ const products: SeedProduct[] = [
     titleTh: "สมุดกระดาษรีไซเคิล",
     descEn:
       "96 dot-grid pages of 100% recycled paper, lay-flat binding. Fountain-pen friendly.",
-    descTh:
-      "กระดาษรีไซเคิล 100% แบบจุดไข่ปลา 96 หน้า เย็บกี่กางราบ ใช้กับปากกาหมึกซึมได้",
+    descTh: "กระดาษรีไซเคิล 100% แบบจุดไข่ปลา 96 หน้า เย็บกี่กางราบ ใช้กับปากกาหมึกซึมได้",
     options: [
       {
         name: "Size",
@@ -702,8 +700,7 @@ const products: SeedProduct[] = [
     titleTh: "ชุดผ้าเช็ดปากลินิน",
     descEn:
       "Four stonewashed linen napkins, 45cm square, with mitred corners. They only get softer from here.",
-    descTh:
-      "ผ้าเช็ดปากลินินฟอกหิน 4 ผืน ขนาด 45 ซม. เย็บมุมเข้ามุม ยิ่งใช้ยิ่งนุ่มขึ้นเรื่อย ๆ",
+    descTh: "ผ้าเช็ดปากลินินฟอกหิน 4 ผืน ขนาด 45 ซม. เย็บมุมเข้ามุม ยิ่งใช้ยิ่งนุ่มขึ้นเรื่อย ๆ",
     variants: [
       V("v1", "NAPKIN-LIN-4", "Set of 4", 48000, 33, {
         weightGrams: 260,
@@ -1172,11 +1169,7 @@ type SeedOrder = {
   email: string;
   daysAgo: number;
   financial:
-    | "pending"
-    | "paid"
-    | "partially_refunded"
-    | "refunded"
-    | "cancelled";
+    "pending" | "paid" | "partially_refunded" | "refunded" | "cancelled";
   fulfillment: "unfulfilled" | "fulfilled" | "delivered";
   channel?: "online_store" | "tonbab_pos";
   lines: SeedOrderLine[];

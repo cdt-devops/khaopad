@@ -1,3 +1,4 @@
+import { dbErrorMessage } from "$lib/db-error";
 import { json } from "@sveltejs/kit";
 import type { RequestHandler } from "./$types";
 
@@ -67,7 +68,7 @@ async function probeD1(
   } catch (err) {
     return {
       ok: false,
-      error: err instanceof Error ? err.message : String(err),
+      error: err instanceof Error ? dbErrorMessage(err) : String(err),
     };
   }
 }
@@ -85,7 +86,7 @@ async function probeR2(
   } catch (err) {
     return {
       ok: false,
-      error: err instanceof Error ? err.message : String(err),
+      error: err instanceof Error ? dbErrorMessage(err) : String(err),
     };
   }
 }
@@ -101,7 +102,7 @@ async function probeKV(
   } catch (err) {
     return {
       ok: false,
-      error: err instanceof Error ? err.message : String(err),
+      error: err instanceof Error ? dbErrorMessage(err) : String(err),
     };
   }
 }

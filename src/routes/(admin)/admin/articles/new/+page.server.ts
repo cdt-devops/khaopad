@@ -1,3 +1,4 @@
+import { dbErrorMessage } from "$lib/db-error";
 import { fail, isRedirect, redirect } from "@sveltejs/kit";
 import { requireAuthor } from "$lib/server/auth/require";
 import { generateSlugFromTitle, slugify } from "$lib/utils";
@@ -212,7 +213,7 @@ export const actions: Actions = {
         // ("D1_ERROR: UNIQUE constraint failed: articles.slug").
         error:
           err instanceof Error &&
-          /UNIQUE constraint failed: articles\.slug/.test(err.message)
+          /UNIQUE constraint failed: articles\.slug/.test(dbErrorMessage(err))
             ? `An article with the slug "${slug}" already exists. Change the title or set a different slug.`
             : err instanceof Error
               ? err.message

@@ -1,3 +1,4 @@
+import { dbErrorMessage } from "$lib/db-error";
 import { background } from "$lib/server/background";
 import { error, fail, redirect } from "@sveltejs/kit";
 import {
@@ -355,7 +356,7 @@ export const actions: Actions = {
       await locals.content.updateArticle(params.id, update);
     } catch (err) {
       return fail(400, {
-        error: err instanceof Error ? err.message : "Failed to save",
+        error: err instanceof Error ? dbErrorMessage(err) : "Failed to save",
         values: {
           titleEn,
           excerptEn,

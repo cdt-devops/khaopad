@@ -1,6 +1,6 @@
 /**
  * Static files are served by Workers Assets without running the Worker,
- * so `static/_headers` is the only place their security headers come
+ * so `_headers` (project root) is the only place their security headers come
  * from. It must carry the same headers, with the same values, that
  * hooks.server.ts puts on Worker responses.
  */
@@ -40,10 +40,8 @@ function workerSecurityHeaders(): Record<string, string> {
   return out;
 }
 
-describe("static/_headers", () => {
-  const rules = parseHeadersFile(
-    readFileSync(`${root}static/_headers`, "utf8"),
-  );
+describe("_headers", () => {
+  const rules = parseHeadersFile(readFileSync(`${root}_headers`, "utf8"));
 
   it("has a catch-all rule", () => {
     expect(rules.has("/*")).toBe(true);

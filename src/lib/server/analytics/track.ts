@@ -1,3 +1,4 @@
+import { dbErrorMessage } from "$lib/db-error";
 /**
  * Server-side track() — records a canonical event to D1.
  *
@@ -59,7 +60,7 @@ export async function track<N extends CanonicalEventName>(
     // eslint-disable-next-line no-console
     console.warn(
       `[analytics] track(${name}) failed:`,
-      err instanceof Error ? err.message : err,
+      err instanceof Error ? dbErrorMessage(err) : err,
     );
   }
 }
@@ -94,7 +95,7 @@ export async function trackDynamic(
     // eslint-disable-next-line no-console
     console.warn(
       `[analytics] trackDynamic(${name}) failed:`,
-      err instanceof Error ? err.message : err,
+      err instanceof Error ? dbErrorMessage(err) : err,
     );
   }
 }

@@ -1,3 +1,4 @@
+import { dbErrorMessage } from "$lib/db-error";
 /**
  * Remove a staff/customer account without tripping foreign keys.
  *
@@ -15,8 +16,7 @@ import * as schema from "$lib/server/content/schema";
 type Db = DrizzleD1Database<typeof schema>;
 
 export type DeleteUserResult =
-  | { ok: true }
-  | { ok: false; status: 400 | 500; error: string };
+  { ok: true } | { ok: false; status: 400 | 500; error: string };
 
 export async function findDeleteBlockers(
   db: Db,
@@ -59,7 +59,7 @@ export async function deleteUserAccount(
     ]);
     return { ok: true };
   } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
+    const msg = dbErrorMessage(err);
     if (/FOREIGN KEY|constraint/i.test(msg)) {
       return {
         ok: false,
