@@ -1,5 +1,6 @@
 import { error } from "@sveltejs/kit";
-import { marked } from "marked";
+import { renderMarkdown } from "$lib/markdown";
+import { cdata, escapeXml } from "$lib/server/xml";
 import { resolveOrigin } from "$lib/seo";
 import { SUPPORTED_LOCALES } from "$lib/i18n";
 import type { Locale } from "$lib/server/content/types";
@@ -18,14 +19,19 @@ const FEED_LIMIT = 50;
  * the public site uses — a future-dated article won't appear in the
  * feed before its publish moment.
  */
-export const GET: RequestHandler = async ({ params, url, locals }) => {
+export const GET: RequestHandler = async ({
+  params,
+  url,
+  locals,
+  platform,
+}) => {
   const locale = params.locale as Locale;
   if (!SUPPORTED_LOCALES.includes(locale)) {
     throw error(404, "Unknown locale");
   }
 
   const settings = await locals.content.getSettings().catch(() => null);
-  const origin = resolveOrigin(url, settings?.cdnBaseUrl);
+  const origin = resolveOrigin(url, platform?.env?.PUBLIC_SITE_URL);
   const siteName = settings?.siteName ?? "Khao Pad";
   const feedUrl = `${origin}/feed-${locale}.xml`;
   const homeUrl = `${origin}/${locale}`;
@@ -43,7 +49,7 @@ export const GET: RequestHandler = async ({ params, url, locals }) => {
       const loc = a.localizations[locale] ?? a.localizations.en;
       if (!loc) return null;
       const link = `${origin}/${locale}/blog/${a.slug}`;
-      const html = await marked(loc.body);
+      const html = renderMarkdown(loc.body);
       const pubDate = new Date(a.publishedAt ?? a.createdAt).toUTCString();
       return { link, title: loc.title, excerpt: loc.excerpt, html, pubDate };
     }),
@@ -58,7 +64,7 @@ export const GET: RequestHandler = async ({ params, url, locals }) => {
       <guid isPermaLink="true">${i.link}</guid>
       <pubDate>${i.pubDate}</pubDate>
       ${i.excerpt ? `<description>${escapeXml(i.excerpt)}</description>` : ""}
-      <content:encoded><![CDATA[${i.html}]]></content:encoded>
+      <content:encoded>${cdata(i.html)}</content:encoded>
     </item>`,
     )
     .join("\n");
@@ -89,13 +95,3 @@ ${itemXml}
     },
   });
 };
-
-/** Minimal XML escaping for RSS title/description values. */
-function escapeXml(s: string): string {
-  return s
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&apos;");
-}

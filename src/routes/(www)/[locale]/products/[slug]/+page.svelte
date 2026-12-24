@@ -86,6 +86,7 @@
 	let bisEmail = $state('');
 	let bisBusy = $state(false);
 	let bisDone = $state(false);
+	let bisNeedsConfirm = $state(false);
 	let bisError = $state<string | null>(null);
 
 	async function subscribeBackInStock(event: Event) {
@@ -108,9 +109,11 @@
 				})
 			});
 			if (!res.ok) {
-				bisError = m.shop_bis_error();
+				bisError = res.status === 429 ? m.shop_err_rate_limited() : m.shop_bis_error();
 				return;
 			}
+			const out = (await res.json().catch(() => ({}))) as { confirmationRequired?: boolean };
+			bisNeedsConfirm = out.confirmationRequired === true;
 			bisDone = true;
 		} catch {
 			bisError = m.shop_bis_error();
@@ -133,7 +136,20 @@
 			if (!res.ok) {
 				// Surface the server's reason (out of stock, unknown variant)
 				// rather than a generic failure — the customer can act on it.
-				const body = await res.json().catch(() => null);
+				const body = (await res.json().catch(() => null)) as {
+					code?: string;
+					available?: number;
+					message?: string;
+				} | null;
+				// Out of stock (#215): the server counts what's already in the
+				// cart, so say how many are left in the customer's language.
+				if (body?.code === 'OUT_OF_STOCK') {
+					addError =
+						(body.available ?? 0) > 0
+							? m.shop_only_n_in_stock({ count: body.available ?? 0 })
+							: m.shop_sold_out();
+					return;
+				}
 				addError =
 					(body && typeof body === 'object' && 'message' in body
 						? String(body.message)
@@ -201,7 +217,7 @@
 		</div>
 
 		{#if selectedVariant.available > 0}
-			<p class="text-sm text-green-700">
+			<p class="text-sm text-green-800 dark:text-green-400">
 				{selectedVariant.available > 10
 					? m.shop_in_stock()
 					: m.shop_only_n_left({ count: selectedVariant.available })}
@@ -214,7 +230,9 @@
 			{#key selectedVariant.id}
 				<div class="max-w-sm rounded-md border border-border p-3">
 					{#if bisDone}
-						<p class="text-sm text-green-700">{m.shop_bis_success()}</p>
+						<p class="text-sm text-green-800 dark:text-green-400">
+							{bisNeedsConfirm ? m.shop_bis_check_email() : m.shop_bis_success()}
+						</p>
 					{:else}
 						<p class="mb-2 text-sm font-medium">{m.shop_bis_title()}</p>
 						<form onsubmit={subscribeBackInStock} class="flex gap-2">
@@ -316,7 +334,7 @@
 
 	{#if data.descriptionHtml}
 		<section class="prose prose-sm max-w-none dark:prose-invert">
-			<!-- eslint-disable-next-line svelte/no-at-html-tags -- admin-authored markdown rendered server-side by marked; same trust model as blog/pages bodies (authoring is role-gated). Not visitor input. -->
+			<!-- eslint-disable-next-line svelte/no-at-html-tags -- admin-authored markdown rendered server-side by renderMarkdown ($lib/markdown), which reduces raw HTML to an allowlist. -->
 			{@html data.descriptionHtml}
 		</section>
 	{/if}

@@ -78,6 +78,12 @@ export type HomePageProps = {
   data: {
     locale: string;
     hero: { title: string | null; subtitle: string | null };
+    /**
+     * Whatever the deployment's `setHomeLoader` returned (see
+     * `$lib/server/home-loader`): `undefined` when no loader is registered,
+     * `null` when it threw. Typed `unknown` — a deployment narrows it.
+     */
+    deployment?: unknown;
     /** The load may return more (seo etc.); a home component ignores extras. */
     [key: string]: unknown;
   };

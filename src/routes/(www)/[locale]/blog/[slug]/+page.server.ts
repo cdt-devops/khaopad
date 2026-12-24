@@ -1,5 +1,6 @@
+import { background } from "$lib/server/background";
 import { error, redirect } from "@sveltejs/kit";
-import { marked } from "marked";
+import { renderMarkdown } from "$lib/markdown";
 import { toLocale, SUPPORTED_LOCALES } from "$lib/i18n";
 import {
   articleJsonLd,
@@ -81,7 +82,8 @@ export const load: PageServerLoad = async ({
       );
     }
   }
-  const htmlContent = await marked(expandedWithEmbeds);
+  // Sanitised: raw HTML in a body is reduced to an allowlist.
+  const htmlContent = renderMarkdown(expandedWithEmbeds);
 
   // v3.4: load related products declared via the shop plugin's
   // article_product_refs table. Rendered as a section below the
@@ -96,7 +98,7 @@ export const load: PageServerLoad = async ({
 
   // SEO surface for the public article page.
   const settings = await locals.content.getSettings().catch(() => null);
-  const origin = resolveOrigin(url, settings?.cdnBaseUrl);
+  const origin = resolveOrigin(url, platform?.env?.PUBLIC_SITE_URL);
   const canonical = canonicalUrl(origin, `/${locale}/blog/${article.slug}`);
   const alternates: Partial<Record<Locale, string>> = {};
   for (const l of SUPPORTED_LOCALES) {
@@ -144,24 +146,30 @@ export const load: PageServerLoad = async ({
   // want a slow D1 to delay the response.
   if (platform?.env?.DB) {
     const consent = parseConsent(cookies.get(CONSENT_COOKIE));
-    void trackView(
-      platform.env.DB,
-      { path: url.pathname, kind: "article", refId: article.id },
-      consent,
+    background(
+      platform,
+      trackView(
+        platform.env.DB,
+        { path: url.pathname, kind: "article", refId: article.id },
+        consent,
+      ),
     );
-    // Same consent gate, same fire-and-forget discipline. The
-    // referrer is reduced to an origin and the utm_* values to
-    // bounded tokens inside trackVisitorSource — nothing here
-    // forwards a full referring URL.
-    void trackVisitorSource(
-      platform.env.DB,
-      {
-        path: url.pathname,
-        referrer: request.headers.get("referer"),
-        params: url.searchParams,
-        selfHost: url.hostname,
-      },
-      consent,
+    // Same consent gate; background() keeps the write alive past the
+    // response. The referrer is reduced to an origin and the utm_*
+    // values to bounded tokens inside trackVisitorSource — nothing
+    // here forwards a full referring URL.
+    background(
+      platform,
+      trackVisitorSource(
+        platform.env.DB,
+        {
+          path: url.pathname,
+          referrer: request.headers.get("referer"),
+          params: url.searchParams,
+          selfHost: url.hostname,
+        },
+        consent,
+      ),
     );
   }
 

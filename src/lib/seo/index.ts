@@ -40,16 +40,25 @@ export type PageSeo = {
 };
 
 /**
- * Resolve the absolute origin of the current request — necessary for
- * canonical and OG-image URLs (search engines reject relative paths).
+ * Resolve the absolute origin for canonical, hreflang, OG, sitemap and
+ * feed URLs (search engines reject relative paths).
  *
- * Reads `event.url.origin` directly. The hosts header is trusted in
- * the Cloudflare Workers environment; if you proxy behind something
- * else, override via the `cdnBaseUrl` setting at render time.
+ * Pass the deployment's PUBLIC_SITE_URL. When it is set to an http(s)
+ * URL its origin wins — the request host can be a workers.dev or
+ * preview hostname that must never become canonical. Otherwise falls
+ * back to the request's own origin.
+ *
+ * Never pass the admin's `cdnBaseUrl` here. Until v4.6.0 the routes did,
+ * and a store that filled in that media setting pointed every canonical,
+ * sitemap entry and og:image at its CDN host — which serves no pages.
  */
-export function resolveOrigin(url: URL, cdnBaseUrl?: string | null): string {
-  if (cdnBaseUrl && cdnBaseUrl.startsWith("http")) {
-    return cdnBaseUrl.replace(/\/+$/, "");
+export function resolveOrigin(url: URL, siteUrl?: string | null): string {
+  if (siteUrl && /^https?:\/\//.test(siteUrl)) {
+    try {
+      return new URL(siteUrl).origin;
+    } catch {
+      /* malformed config — fall through to the request origin */
+    }
   }
   return url.origin;
 }
@@ -134,4 +143,24 @@ export function websiteJsonLd(input: {
     };
   }
   return ld;
+}
+
+/**
+ * `JSON.stringify` for the body of an inline
+ * `<script type="application/ld+json">`.
+ *
+ * The HTML tokenizer ends a script element at `</script` followed by
+ * whitespace, `/` or `>` — not only at the exact `</script>` — and
+ * `<!--` changes how it scans, so matching one spelling is not enough.
+ * Every `<` (and `>` / `&` for good measure) is written as a JSON
+ * unicode escape, which parses back to the same value. U+2028 / U+2029
+ * are escaped too, for consumers that evaluate the JSON as script.
+ */
+export function jsonForScript(value: unknown): string {
+  return (JSON.stringify(value) ?? "null")
+    .replace(/</g, "\\u003c")
+    .replace(/>/g, "\\u003e")
+    .replace(/&/g, "\\u0026")
+    .replace(/\u2028/g, "\\u2028")
+    .replace(/\u2029/g, "\\u2029");
 }

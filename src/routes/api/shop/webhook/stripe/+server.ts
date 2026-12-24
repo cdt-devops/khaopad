@@ -21,6 +21,7 @@
  * Logging carries order numbers and event types only — never customer
  * email or addresses (no-PII policy, same as the Beam route).
  */
+import { background } from "$lib/server/background";
 import { json } from "@sveltejs/kit";
 import { resolveProviderForRequest } from "$plugins/shop/beam-config.server";
 import { OrderService } from "$plugins/shop/order-service";
@@ -33,6 +34,7 @@ import { shopOrderAdjustments, shopOrders } from "$plugins/shop/schema-cart";
 import { track, buildEventContext } from "$lib/server/analytics/track";
 import { dispatchEvent } from "$lib/server/webhooks";
 import { findOrderForWebhook } from "../beam/lookup";
+import { checkSettlement } from "$plugins/shop/beam-settle.server";
 import type { RequestHandler } from "./$types";
 
 export const POST: RequestHandler = async ({
@@ -125,7 +127,7 @@ export const POST: RequestHandler = async ({
 
   const orderSvc = new OrderService(env.DB, {
     emitEvent: (event, payload) =>
-      void dispatchEvent(locals.content, { event, payload }),
+      background(platform, dispatchEvent(locals.content, { event, payload })),
   });
 
   // Dashboard/API refunds (`charge.refunded`) — mirrors the Beam
@@ -260,6 +262,22 @@ export const POST: RequestHandler = async ({
     return json({ ok: true, orderStatus: "refunded" });
   }
 
+  // Signed, but still checked (parity with Beam): a session whose amount
+  // or client_reference_id doesn't match this order must not mark it
+  // paid — e.g. a session minted before the order's total changed, or a
+  // crossed retry. 200 so Stripe doesn't retry a payload that will never
+  // match; logged loudly for the operator.
+  const check = checkSettlement(order, {
+    amount: verified.amount,
+    referenceId: verified.referenceId,
+  });
+  if (!check.ok) {
+    console.error(
+      `[shop.webhook] stripe '${verified.eventType || "?"}' for ${order.orderNumber} not settled: ${check.reason}`,
+    );
+    return json({ ok: true, orderStatus: order.status, settled: false });
+  }
+
   const paid = await orderSvc.markPaid({
     orderId: order.id,
     // Persist the payment_intent over the session id checkout stored —
@@ -284,22 +302,38 @@ export const POST: RequestHandler = async ({
   // flag so Stripe retries never re-send. Both best-effort — a Resend
   // or LINE hiccup must never fail the webhook.
   if (paid.justPaid) {
-    sendOrderReceipt(env, paid).catch(() => {
-      /* email module already logs failures */
-    });
-    void (async () => {
-      const settings = await locals.content.getSettings().catch(() => null);
-      await notifyNewOrder(env, paid, {
-        notifyEmail: settings?.shopNotifyEmail ?? null,
-      });
-    })().catch(() => {
-      /* notify module already logs failures */
-    });
+    background(
+      platform,
+      sendOrderReceipt(env, paid).catch(() => {
+        /* email module already logs failures */
+      }),
+    );
+    background(
+      platform,
+      (async () => {
+        const settings = await locals.content.getSettings().catch(() => null);
+        await notifyNewOrder(env, paid, {
+          notifyEmail: settings?.shopNotifyEmail ?? null,
+        });
+      })().catch(() => {
+        /* notify module already logs failures */
+      }),
+    );
   }
-  // Purchase analytics. The Beam route joins the funnel through the
+  // Money on an order that is no longer payable (expired / cancelled):
+  // markPaid ignored it — say so loudly, like the Beam settle path.
+  if (!paid.justPaid && paid.status !== "paid") {
+    console.error(
+      `[shop.webhook] PAYMENT ON ${paid.status.toUpperCase()} ORDER ${paid.orderNumber}: Stripe reports it paid — refund or reinstate it`,
+    );
+  }
+  // Purchase analytics — winner-only, like Beam: Stripe redelivers
+  // events (any non-2xx or timeout), and every redelivery used to record
+  // another purchase. The Beam route joins the funnel through the
   // ordered cart's session id; card checkouts route through the same
   // storefront, so reuse would be identical — kept simpler here (order
   // id as session fallback) until funnel reports need the join.
+  if (!paid.justPaid) return json({ ok: true, orderStatus: "succeeded" });
   await track(
     env.DB,
     "purchase",

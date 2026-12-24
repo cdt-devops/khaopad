@@ -7,6 +7,7 @@
  *   - Articles: articles_fts via locals.content.searchArticles(),
  *     hydrated to ArticleRecord the same way /blog?q= does.
  */
+import { background } from "$lib/server/background";
 import { toLocale } from "$lib/i18n";
 import { canonicalUrl, resolveOrigin, type PageSeo } from "$lib/seo";
 import { logSearch } from "$lib/server/analytics";
@@ -77,10 +78,13 @@ export const load: PageServerLoad = async ({
     articles = full.filter((a): a is NonNullable<typeof a> => Boolean(a));
 
     if (platform?.env?.DB) {
-      void logSearch(
-        platform.env.DB,
-        q,
-        products.length === 0 && articles.length === 0,
+      background(
+        platform,
+        logSearch(
+          platform.env.DB,
+          q,
+          products.length === 0 && articles.length === 0,
+        ),
       );
     }
   }
@@ -91,7 +95,7 @@ export const load: PageServerLoad = async ({
   // from search results") — noindex, but `follow` so link equity still
   // flows through to the product/article pages listed here.
   const settings = await locals.content.getSettings().catch(() => null);
-  const origin = resolveOrigin(url, settings?.cdnBaseUrl);
+  const origin = resolveOrigin(url, platform?.env?.PUBLIC_SITE_URL);
   const seo: PageSeo = {
     title: q
       ? `${q} — ${settings?.siteName ?? "Khao Pad"}`

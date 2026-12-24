@@ -1,23 +1,31 @@
 import { drizzle, type DrizzleD1Database } from "drizzle-orm/d1";
-import {
-  and,
-  desc,
-  eq,
-  gte,
-  inArray,
-  isNull,
-  like,
-  lte,
-  or,
-  sql,
-} from "drizzle-orm";
+import { and, desc, eq, gte, inArray, isNull, lte, or, sql } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { generateSlugFromTitle, slugify } from "$lib/utils";
+import { safeNavUrl } from "$lib/safe-url";
 import { QueryCache } from "../query/cache";
 import * as schema from "../schema";
 
 /** D1 binds at most 100 parameters per statement. See `loadChunked`. */
 const D1_MAX_BIND_PARAMS = 100;
+
+/** Escape LIKE wildcards so user input matches literally (`ESCAPE '\\'`). */
+export function escapeLike(input: string): string {
+  return input.replace(/[\\%_]/g, (c) => `\\${c}`);
+}
+
+/**
+ * HTML-escape plain text. FTS5 `snippet()` output is rendered as HTML
+ * (it carries <mark>); the LIKE fallback's plain substring must be
+ * escaped to be safe in the same slot.
+ */
+function escapeHtmlText(input: string): string {
+  return input
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
 import type {
   ContentProvider,
   ArticleRecord,
@@ -62,7 +70,14 @@ import type {
   WebhookUpdateInput,
   WebhookEvent,
   WebhookDeliveryRecord,
+  RateLimitWindow,
 } from "../types";
+
+/** Rows changed by a D1 `run()` (0 when the result has no meta). */
+function changedRows(res: unknown): number {
+  const meta = (res as { meta?: { changes?: number } } | null)?.meta;
+  return typeof meta?.changes === "number" ? meta.changes : 0;
+}
 
 export class D1ContentProvider implements ContentProvider {
   private db: DrizzleD1Database<typeof schema>;
@@ -223,42 +238,37 @@ export class D1ContentProvider implements ContentProvider {
       );
     }
 
-    // Tag filter requires a subquery.
-    //
-    // KNOWN LIMIT (pre-existing, not introduced by the Phase 1 batching):
-    // the id list below is bound as one parameter per id, so a tag
-    // applied to more than ~100 articles exceeds D1's bound-parameter
-    // ceiling. Unlike the batched *loads* elsewhere in this file, this
-    // is a WHERE condition and can't be chunked without either running
-    // the page query N times or rewriting it as a real SQL subquery /
-    // join. Left alone deliberately rather than half-fixed.
-    let articleIdsWithTag: string[] | undefined;
+    // Tag and title-search filters are SQL subqueries, not materialised id
+    // lists: binding one parameter per matching id broke past D1's
+    // 100-bound-parameter ceiling (a tag on 100+ articles, or a common
+    // search term on a larger site, 500'd the list).
     if (tagId) {
-      const tagRows = await this.db
-        .select({ articleId: schema.articleTags.articleId })
-        .from(schema.articleTags)
-        .where(eq(schema.articleTags.tagId, tagId))
-        .all();
-      articleIdsWithTag = tagRows.map((r) => r.articleId);
-      if (articleIdsWithTag.length === 0) {
-        return { items: [], total: 0, page, limit };
-      }
-      conditions.push(inArray(schema.articles.id, articleIdsWithTag));
+      conditions.push(
+        inArray(
+          schema.articles.id,
+          this.db
+            .select({ id: schema.articleTags.articleId })
+            .from(schema.articleTags)
+            .where(eq(schema.articleTags.tagId, tagId)),
+        ),
+      );
     }
 
-    // Search in localizations
-    let articleIdsWithSearch: string[] | undefined;
+    // Search in localization titles. `%`, `_` and `\` in the query are
+    // matched literally (ESCAPE '\'), so `q=%` no longer matches everything.
     if (search) {
-      const searchRows = await this.db
-        .select({ articleId: schema.articleLocalizations.articleId })
-        .from(schema.articleLocalizations)
-        .where(like(schema.articleLocalizations.title, `%${search}%`))
-        .all();
-      articleIdsWithSearch = [...new Set(searchRows.map((r) => r.articleId))];
-      if (articleIdsWithSearch.length === 0) {
-        return { items: [], total: 0, page, limit };
-      }
-      conditions.push(inArray(schema.articles.id, articleIdsWithSearch));
+      const pattern = `%${escapeLike(search)}%`;
+      conditions.push(
+        inArray(
+          schema.articles.id,
+          this.db
+            .select({ id: schema.articleLocalizations.articleId })
+            .from(schema.articleLocalizations)
+            .where(
+              sql`${schema.articleLocalizations.title} LIKE ${pattern} ESCAPE '\\'`,
+            ),
+        ),
+      );
     }
 
     const where = conditions.length > 0 ? and(...conditions) : undefined;
@@ -375,6 +385,12 @@ export class D1ContentProvider implements ContentProvider {
    * parser. Power users can opt into the raw syntax by including a
    * double quote, parenthesis, or asterisk.
    *
+   * Raw syntax comes straight from public `?q=` input, so it is often
+   * not valid FTS5 (`"unbalanced`, `foo AND`, `NEAR(`). When MATCH
+   * rejects it the search is retried with every term quoted
+   * ({@link quoteFtsTerms}), and if that also fails the result is
+   * empty — a malformed query is a "no results" page, never a 500.
+   *
    * The visibility filters (locale / onlyPublished / onlyPublishedStatus)
    * apply via a JOIN against `articles` so we don't leak draft/scheduled
    * content via search results.
@@ -392,11 +408,30 @@ export class D1ContentProvider implements ContentProvider {
     const ftsQuery = looksAdvanced
       ? trimmed
       : `"${trimmed.replace(/"/g, '""')}"`;
+    if (!looksAdvanced) return this.runSearch(ftsQuery, opts, trimmed);
+    try {
+      return await this.runSearch(ftsQuery, opts, trimmed);
+    } catch {
+      const fallback = quoteFtsTerms(trimmed);
+      if (!fallback) return [];
+      try {
+        return await this.runSearch(fallback, opts, trimmed);
+      } catch {
+        return [];
+      }
+    }
+  }
 
+  private async runSearch(
+    ftsQuery: string,
+    opts: SearchOptions,
+    trimmed: string,
+  ): Promise<SearchHit[]> {
     const limit = Math.max(1, Math.min(opts.limit ?? 20, 100));
-    const localeFilter = opts.locale
-      ? sql`AND fts.locale = ${opts.locale}`
-      : sql``;
+    const localeFilter = {
+      fts: opts.locale ? sql`AND fts.locale = ${opts.locale}` : sql``,
+      sqlLike: opts.locale ? sql`AND l.locale = ${opts.locale}` : sql``,
+    };
     const statusFilter = opts.onlyPublishedStatus
       ? sql`AND a.status = 'published'`
       : sql``;
@@ -413,6 +448,35 @@ export class D1ContentProvider implements ContentProvider {
       title: string;
       snippet: string;
     };
+    // articles_fts uses the trigram tokenizer (migration 0041) so Thai,
+    // which has no spaces between words, matches by substring. A MATCH
+    // needs at least 3 characters; shorter queries fall back to a LIKE
+    // scan of titles (with % and _ escaped).
+    if ([...trimmed].length < 3) {
+      const pattern = `%${escapeLike(trimmed)}%`;
+      const shortRows = (await this.db.all(sql`
+          SELECT
+            l.article_id,
+            l.locale,
+            l.title,
+            substr(COALESCE(NULLIF(l.excerpt, ''), l.body), 1, 160) AS snippet
+          FROM article_localizations AS l
+          JOIN articles AS a ON a.id = l.article_id
+          WHERE l.title LIKE ${pattern} ESCAPE '\\'
+          ${localeFilter.sqlLike}
+          ${statusFilter}
+          ${scheduleFilter}
+          ORDER BY a.published_at DESC
+          LIMIT ${limit}
+        `)) as unknown as Row[];
+      return shortRows.map((r) => ({
+        articleId: r.article_id,
+        locale: r.locale,
+        title: r.title,
+        snippet: escapeHtmlText(r.snippet ?? ""),
+      }));
+    }
+
     const rows = (await this.db.all(sql`
         SELECT
           fts.article_id,
@@ -422,7 +486,7 @@ export class D1ContentProvider implements ContentProvider {
         FROM articles_fts AS fts
         JOIN articles AS a ON a.id = fts.article_id
         WHERE articles_fts MATCH ${ftsQuery}
-        ${localeFilter}
+        ${localeFilter.fts}
         ${statusFilter}
         ${scheduleFilter}
         ORDER BY rank
@@ -582,6 +646,41 @@ export class D1ContentProvider implements ContentProvider {
     return (await this.getArticle(id))!;
   }
 
+  /**
+   * Record that `oldSlug` now lives at `newSlug` (called after the rename
+   * has been committed).
+   *
+   * - The new slug is live again, so any redirect FROM it is dropped —
+   *   otherwise renaming back (a→b→a) left `a→a`, a 301 loop.
+   * - Redirects that pointed at the old slug are re-pointed so chains
+   *   collapse (a→b, then b→c gives a→c and b→c).
+   * - The old→new row is upserted: a previous redirect from the same old
+   *   slug (possibly for another article) is replaced, not silently kept.
+   *
+   * Each step is its own statement so one failing can't skip the others.
+   */
+  private async writeSlugRedirect(
+    articleId: string,
+    oldSlug: string,
+    newSlug: string,
+  ): Promise<void> {
+    if (oldSlug === newSlug) return;
+    await this.db
+      .delete(schema.slugRedirects)
+      .where(eq(schema.slugRedirects.oldSlug, newSlug));
+    await this.db
+      .update(schema.slugRedirects)
+      .set({ newSlug, articleId })
+      .where(eq(schema.slugRedirects.newSlug, oldSlug));
+    await this.db
+      .insert(schema.slugRedirects)
+      .values({ id: nanoid(), oldSlug, newSlug, articleId })
+      .onConflictDoUpdate({
+        target: schema.slugRedirects.oldSlug,
+        set: { newSlug, articleId },
+      });
+  }
+
   async updateArticle(
     id: string,
     data: ArticleUpdateInput,
@@ -600,30 +699,9 @@ export class D1ContentProvider implements ContentProvider {
         );
       }
       updateFields.slug = normalized;
-      // If the slug actually changed, persist a redirect from the old
-      // value so old URLs keep working with a 301. INSERT-OR-IGNORE on
-      // the unique old_slug index — don't blow up if a chain forms
-      // (a→b→c keeps both a→c and b→c).
-      if (before && before.slug !== normalized) {
-        try {
-          await this.db.insert(schema.slugRedirects).values({
-            id: nanoid(),
-            oldSlug: before.slug,
-            newSlug: normalized,
-            articleId: id,
-          });
-          // Also re-point any redirects that previously targeted this
-          // article's old slug. Without this, after a→b→c, a→b is
-          // stale (b doesn't exist anymore).
-          await this.db
-            .update(schema.slugRedirects)
-            .set({ newSlug: normalized })
-            .where(eq(schema.slugRedirects.newSlug, before.slug));
-        } catch {
-          // best-effort: a duplicate (someone renamed back-and-forth)
-          // is fine; the unique index just prevents double-write.
-        }
-      }
+      // Redirect rows are written only AFTER the articles UPDATE below
+      // succeeds — a rename that fails (e.g. the slug is taken by another
+      // article) must not leave a redirect pointing at someone else's URL.
     }
     if (data.coverMediaId !== undefined)
       updateFields.coverMediaId = data.coverMediaId;
@@ -639,6 +717,14 @@ export class D1ContentProvider implements ContentProvider {
       .update(schema.articles)
       .set(updateFields)
       .where(eq(schema.articles.id, id));
+
+    if (
+      before &&
+      typeof updateFields.slug === "string" &&
+      before.slug !== updateFields.slug
+    ) {
+      await this.writeSlugRedirect(id, before.slug, updateFields.slug);
+    }
 
     // Update localizations
     if (data.localizations) {
@@ -1120,7 +1206,10 @@ export class D1ContentProvider implements ContentProvider {
       .from(schema.slugRedirects)
       .where(eq(schema.slugRedirects.oldSlug, oldSlug))
       .get();
-    return row?.newSlug ?? null;
+    // A self-redirect (left by renames before redirects were written
+    // after the update) would 301-loop forever; treat it as no redirect.
+    if (!row || row.newSlug === oldSlug) return null;
+    return row.newSlug;
   }
 
   // ─── Content blocks (v1.7) ─────────────────────────────
@@ -1489,7 +1578,7 @@ export class D1ContentProvider implements ContentProvider {
       labels: JSON.stringify(data.labels),
       kind: data.kind,
       targetId: data.targetId ?? null,
-      customUrl: data.customUrl ?? null,
+      customUrl: checkedNavUrl(data.customUrl),
     });
     const row = await this.db
       .select()
@@ -1510,7 +1599,8 @@ export class D1ContentProvider implements ContentProvider {
       updateFields.labels = JSON.stringify(data.labels);
     if (data.kind !== undefined) updateFields.kind = data.kind;
     if (data.targetId !== undefined) updateFields.targetId = data.targetId;
-    if (data.customUrl !== undefined) updateFields.customUrl = data.customUrl;
+    if (data.customUrl !== undefined)
+      updateFields.customUrl = checkedNavUrl(data.customUrl);
     await this.db
       .update(schema.navigationItems)
       .set(updateFields)
@@ -1725,6 +1815,35 @@ export class D1ContentProvider implements ContentProvider {
       ipHash: data.ipHash ?? null,
       status: "new",
     });
+    return (await this.getFormSubmission(id))!;
+  }
+
+  async createFormSubmissionWithinLimit(
+    data: {
+      formId: string;
+      data: Record<string, string>;
+      ipHash?: string;
+    },
+    limit: RateLimitWindow,
+  ): Promise<FormSubmissionRecord | null> {
+    if (!data.ipHash) return this.createFormSubmission(data);
+    const id = nanoid();
+    const now = new Date();
+    const cutoff = new Date(
+      now.getTime() - limit.windowSeconds * 1000,
+    ).toISOString();
+    // INSERT … SELECT … WHERE (count) < max: D1 runs each statement
+    // atomically, so a burst of parallel submissions cannot all read
+    // "under the limit" before any of them inserts.
+    const res = await this.db.run(sql`
+      INSERT INTO form_submissions (id, form_id, data, ip_hash, submitted_at, status)
+      SELECT ${id}, ${data.formId}, ${JSON.stringify(data.data)}, ${data.ipHash},
+             ${now.toISOString()}, 'new'
+       WHERE (SELECT COUNT(*) FROM form_submissions
+               WHERE form_id = ${data.formId}
+                 AND ip_hash = ${data.ipHash}
+                 AND submitted_at >= ${cutoff}) < ${limit.max}`);
+    if (!changedRows(res)) return null;
     return (await this.getFormSubmission(id))!;
   }
 
@@ -2006,6 +2125,30 @@ export class D1ContentProvider implements ContentProvider {
       ipHash: data.ipHash ?? null,
       // status defaults to 'pending' via schema default
     });
+    return (await this.getComment(id))!;
+  }
+
+  async createCommentWithinLimit(
+    data: CommentCreateInput,
+    limit: RateLimitWindow,
+  ): Promise<CommentRecord | null> {
+    if (!data.ipHash) return this.createComment(data);
+    const id = nanoid();
+    const now = new Date();
+    const cutoff = new Date(
+      now.getTime() - limit.windowSeconds * 1000,
+    ).toISOString();
+    // Same single-statement check-and-insert as form submissions.
+    const res = await this.db.run(sql`
+      INSERT INTO comments (id, article_id, parent_id, author_name, author_email, body, status, ip_hash, submitted_at)
+      SELECT ${id}, ${data.articleId}, ${data.parentId ?? null}, ${data.authorName},
+             ${data.authorEmail}, ${data.body}, 'pending', ${data.ipHash},
+             ${now.toISOString()}
+       WHERE (SELECT COUNT(*) FROM comments
+               WHERE article_id = ${data.articleId}
+                 AND ip_hash = ${data.ipHash}
+                 AND submitted_at >= ${cutoff}) < ${limit.max}`);
+    if (!changedRows(res)) return null;
     return (await this.getComment(id))!;
   }
 
@@ -2343,4 +2486,41 @@ async function sha256Hex(input: string): Promise<string> {
   return Array.from(new Uint8Array(buf))
     .map((b) => b.toString(16).padStart(2, "0"))
     .join("");
+}
+
+/**
+ * A custom navigation URL as stored: null stays null, anything else must
+ * pass {@link safeNavUrl} (relative path, http(s), mailto:, tel:). The
+ * admin form checks first with a friendly message; this is the backstop
+ * for every other caller.
+ */
+function checkedNavUrl(value: string | null | undefined): string | null {
+  if (value == null || value.trim() === "") return null;
+  const safe = safeNavUrl(value);
+  if (!safe) throw new Error("Navigation URL is not allowed");
+  return safe;
+}
+
+/**
+ * FTS5 query with every whitespace-separated term quoted, so FTS5
+ * operators in the input are matched as text. A trailing `*` on a term
+ * is kept as a prefix match. Double quotes and the grouping parentheses
+ * are dropped: with the trigram tokenizer (migration 0041) punctuation
+ * inside a phrase is matched literally, so `"(fried"` would only find
+ * the literal text "(fried". Null when nothing searchable is left.
+ *
+ *   `foo AND`      → `"foo" "AND"`
+ *   `"unbalanced`  → `"unbalanced"`
+ *   `NEAR( khao*`  → `"NEAR" "khao"*`
+ */
+export function quoteFtsTerms(input: string): string | null {
+  const terms: string[] = [];
+  for (const raw of input.split(/\s+/)) {
+    const noQuotes = raw.replace(/["()]/g, "");
+    const prefix = /[^*]\*+$/.test(noQuotes);
+    const core = noQuotes.replace(/\*+$/, "").replace(/^\*+/, "");
+    if (!core) continue;
+    terms.push(`"${core}"${prefix ? "*" : ""}`);
+  }
+  return terms.length ? terms.join(" ") : null;
 }

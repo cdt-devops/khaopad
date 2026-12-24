@@ -40,3 +40,20 @@ export function hasScope(key: ApiKeyRecord, required: ApiKeyScope): boolean {
   if (key.scopes.includes("*:read")) return true;
   return key.scopes.includes(required);
 }
+
+/**
+ * Cache headers for a response to an API-key-authenticated request.
+ *
+ * `public` would let a shared cache (a CDN cache rule, a corporate
+ * proxy) store a response to an `Authorization` request and replay it
+ * to callers without a key (RFC 9111 §3.5), defeating the key gate.
+ * `private` keeps it to the caller's own cache; `Vary: Authorization`
+ * covers caches that ignore `private`. Shared caching of these payloads
+ * is the KV query cache's job, which runs after authentication.
+ */
+export function apiCacheHeaders(maxAgeSeconds: number): Record<string, string> {
+  return {
+    "cache-control": `private, max-age=${Math.max(0, Math.floor(maxAgeSeconds))}`,
+    vary: "Authorization",
+  };
+}

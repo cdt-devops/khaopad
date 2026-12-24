@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
+import { cacheControlFor } from "$lib/server/http/cache-policy";
 
 /**
  * Structural guards for payment recovery (#157) and in-page PromptPay
@@ -64,9 +65,17 @@ describe("status endpoint returns THE STATUS ALONE (#157)", () => {
     // comment documenting the reliance and the hook branch it relies on.
     expect(statusSrc).toContain("no-store");
     expect(statusSrc).toMatch(/cacheHook|hooks\.server\.ts/);
-    expect(hooksSrc).toMatch(
-      /path\.startsWith\("\/api\/"\)[\s\S]{0,200}?value = "no-store"/,
-    );
+    expect(hooksSrc).toContain("cacheControlFor(");
+    expect(
+      cacheControlFor({
+        path: "/api/shop/order/KHP-1/status",
+        status: 200,
+        cookieHeader: null,
+        signedIn: false,
+        setsCookie: false,
+        existing: null,
+      }),
+    ).toBe("no-store");
   });
 });
 
@@ -86,14 +95,19 @@ describe("pay-by-orderNumber (#157)", () => {
     expect(paySrc).toContain("ORDER_NOT_PENDING");
   });
 
-  it("documents the accepted weak-secret risk", () => {
-    expect(paySrc).toContain("ACCEPTED RISK");
-    expect(paySrc).toContain("worst case");
+  it("no longer accepts the weak-secret risk: paying by number needs access (v4.5.1)", () => {
+    expect(paySrc).not.toContain("ACCEPTED RISK");
+    expect(paySrc).toMatch(/!body\.orderId &&\s*!\(await canViewOrder\(/);
   });
 
   it("responses stay minimal — no items, email, or address fields", () => {
     // The json() responses may carry the payment URL / QR and charge id,
-    // nothing else about the order.
+    // nothing else about the order. Scoped to the json(...) bodies: the
+    // REQUEST may carry an email as proof of access (v4.5.1).
+    const responses = [...paySrc.matchAll(/json\(\s*\{[\s\S]*?\}\s*[,)]/g)]
+      .map((m) => m[0])
+      .join("\n");
+    expect(responses).toContain("paymentUrl");
     for (const forbidden of [
       "items:",
       "email:",
@@ -101,7 +115,7 @@ describe("pay-by-orderNumber (#157)", () => {
       "billingAddress",
       "totalSatang:",
     ]) {
-      expect(paySrc, forbidden).not.toContain(forbidden);
+      expect(responses, forbidden).not.toContain(forbidden);
     }
   });
 
@@ -136,16 +150,15 @@ describe("order page arrival states (#157)", () => {
   });
 
   it("pins the hint-not-authority comment", () => {
-    // ?payment= must never write payment state — only the webhook does.
+    // ?payment= must never write payment state — only the server does
+    // (the webhook, or since v4.6.0 the status check asking Beam).
     expect(orderPageSrc).toContain("UI HINT ONLY");
-    expect(orderPageSrc).toMatch(/[Oo]nly the .*webhook/);
+    expect(orderPageSrc).toMatch(/[Oo]nly the server writes `paid`/);
   });
 
   it("retry button POSTs the orderNumber to /checkout/pay", () => {
     expect(orderPageSrc).toContain("'/api/shop/checkout/pay'");
-    expect(orderPageSrc).toContain(
-      "JSON.stringify({ orderNumber: order.orderNumber })",
-    );
+    expect(orderPageSrc).toContain("orderNumber: order.orderNumber,");
   });
 
   it("polling caps out and falls back to pending + retry", () => {

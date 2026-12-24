@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { isoToLocalInput, localInputOffset, TZ_OFFSET_FIELD } from '$lib/datetime-local';
 	import { resolve } from '$app/paths';
 	import { enhance } from '$app/forms';
 	import * as m from '$lib/paraglide/messages';
@@ -51,16 +52,6 @@
 			formState?.values?.publishedAtLocal ?? isoToLocalInput(existing?.publishedAt) ?? '',
 	});
 
-	function isoToLocalInput(iso: string | null | undefined): string | null {
-		if (!iso) return null;
-		const d = new Date(iso);
-		if (Number.isNaN(d.getTime())) return null;
-		const pad = (n: number) => n.toString().padStart(2, '0');
-		return (
-			`${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}` +
-			`T${pad(d.getHours())}:${pad(d.getMinutes())}`
-		);
-	}
 
 	const seed = initial();
 	let titleEn = $state(seed.titleEn);
@@ -108,7 +99,7 @@
 	}}
 >
 	{#if formState?.error}
-		<div class="bg-destructive/10 text-destructive text-sm p-3 rounded-md">
+		<div role="alert" class="bg-destructive/10 text-destructive text-sm p-3 rounded-md">
 			{formState.error}
 		</div>
 	{/if}
@@ -128,7 +119,7 @@
 			/>
 		</label>
 		<div class="block">
-			<span class="text-sm font-medium">{m.cms_body()}</span>
+			<label for="body_en" class="text-sm font-medium">{m.cms_body()}</label>
 			<div class="mt-1">
 				<MarkdownEditor
 					bind:this={editorEn}
@@ -179,7 +170,7 @@
 			/>
 		</label>
 		<div class="block">
-			<span class="text-sm font-medium">{m.cms_body()}</span>
+			<label for="body_th" class="text-sm font-medium">{m.cms_body()}</label>
 			<div class="mt-1">
 				<MarkdownEditor
 					bind:this={editorTh}
@@ -259,12 +250,15 @@
 				bind:value={publishedAtLocal}
 				class="mt-1 w-full px-3 py-2 border border-input rounded-md bg-background text-sm"
 			/>
+			<!-- The browser's UTC offset for this instant, so the server reads the
+				zone-less value in the editor's zone rather than its own. -->
+			<input type="hidden" name={TZ_OFFSET_FIELD} value={localInputOffset(publishedAtLocal)} />
 		</label>
 	</section>
 
 	<div class="flex items-center justify-between">
 		<a href={resolve('/(admin)/admin/pages')} class="text-sm text-muted-foreground hover:underline">
-			← {m.cms_back_to_list()}
+			← {m.cms_back_to_pages()}
 		</a>
 		<button
 			type="submit"

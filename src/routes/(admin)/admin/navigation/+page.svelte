@@ -108,7 +108,7 @@
 	</PageHeader>
 
 	{#if form?.error}
-		<div class="bg-destructive/10 text-destructive text-sm p-3 rounded-md">{form.error}</div>
+		<div role="alert" class="bg-destructive/10 text-destructive text-sm p-3 rounded-md">{form.error}</div>
 	{/if}
 
 	{#if createMenuOpen}
