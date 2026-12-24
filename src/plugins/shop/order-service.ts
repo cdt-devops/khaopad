@@ -66,6 +66,12 @@ import {
   type ShopReturn,
 } from "./schema-operations";
 import { deductVariantOnHand, restoreVariantOnHand } from "./inventory";
+import {
+  finalizeRedemption,
+  releaseRedemption,
+  reserveRedemption,
+} from "./discount-service";
+import { CartError } from "./cart-service";
 // Bundle-aware commit/release (#165). A bundle order line carries the
 // BUNDLE's variant id; the components are what actually move, so both
 // the pay-commit and the cancel-release fan out through bundles.ts.
@@ -79,6 +85,19 @@ import {
 } from "./bundles";
 import { ShopValidationError } from "./service";
 import { allocateDiscount } from "./totals";
+
+/**
+ * The discount chosen at checkout could not be claimed when the order
+ * was created — its last use went to a concurrent checkout (0038). The
+ * caller releases the checkout and lets the customer retry; the retry
+ * prices without the code.
+ */
+export class DiscountUnavailableError extends ShopValidationError {
+  constructor(readonly discountId: string) {
+    super("This discount code has reached its redemption limit", "discount");
+    this.name = "DiscountUnavailableError";
+  }
+}
 import { carrierLabel } from "./carriers";
 import { formatSatang, type Satang } from "./money";
 
@@ -162,6 +181,19 @@ export type CreateOrderFromCartInput = {
    */
   discountIsFreeShipping?: boolean;
   discountCodeSnapshot?: string | null;
+  /**
+   * 0038: id of the discount applied. When set (and discountSatang > 0)
+   * one use is RESERVED atomically against the code's caps before the
+   * order row is written; a full code throws DiscountUnavailableError.
+   */
+  discountId?: string | null;
+  /**
+   * The signed-in customer placing the order, from the request — NOT
+   * from the cart, which may still be bound to whoever used the browser
+   * before. `undefined` falls back to the cart's user (legacy callers);
+   * `null` means a guest checkout.
+   */
+  userId?: string | null;
   // Sales channel — defaults to 'online_store'. Phase E adds
   // 'tonbab_pos' / 'marketplace' callers.
   channel?: string;
@@ -307,6 +339,27 @@ async function nextOrderNumber(d1: D1Database, now: Date): Promise<string> {
   return `${prefix}${String(nextSeq).padStart(5, "0")}`;
 }
 
+// ─── Pending-order expiry ───────────────────────────────────
+
+/**
+ * Default for expireStalePendingOrders: an unpaid order with no activity
+ * for 48 hours is cancelled. Longer than the longest-lived charge the
+ * engine mints (a Stripe Checkout Session, payable for 24 hours).
+ * Deployments override it with SHOP_PENDING_ORDER_EXPIRY_HOURS
+ * (see pendingOrderExpiryMs); 0 disables expiry.
+ */
+export const PENDING_ORDER_EXPIRY_MS = 48 * 60 * 60 * 1000;
+
+/** Parse SHOP_PENDING_ORDER_EXPIRY_HOURS; invalid → the default. */
+export function pendingOrderExpiryMs(raw: string | undefined | null): number {
+  if (raw === undefined || raw === null || raw.trim() === "") {
+    return PENDING_ORDER_EXPIRY_MS;
+  }
+  const hours = Number(raw);
+  if (!Number.isFinite(hours) || hours < 0) return PENDING_ORDER_EXPIRY_MS;
+  return Math.round(hours * 60 * 60 * 1000);
+}
+
 // ─── Service ────────────────────────────────────────────────
 
 export class OrderService {
@@ -443,6 +496,27 @@ export class OrderService {
       .all();
     const variantById = new Map(variants.map((v) => [v.id, v]));
 
+    // The order is charged at the CURRENT price. checkout/start refreshes
+    // stale cart snapshots (and asks the customer to confirm) before it
+    // gets here; this re-check is the last line of defence so an order
+    // can never be written at a price the catalogue no longer has.
+    for (const item of items) {
+      const variant = variantById.get(item.variantId);
+      if (!variant) {
+        throw new ShopValidationError(
+          `Variant ${item.variantId} no longer exists`,
+          "variantId",
+        );
+      }
+      if (variant.priceSatang !== item.priceSatangAtAdd) {
+        throw new CartError(
+          "A price in your cart has changed — review the new total",
+          "PRICE_CHANGED",
+          item.id,
+        );
+      }
+    }
+
     const subtotalSatang = items.reduce(
       (sum, item) => sum + item.priceSatangAtAdd * item.quantity,
       0,
@@ -458,6 +532,32 @@ export class OrderService {
     const now = new Date();
     const nowIso = now.toISOString();
     const orderId = nanoid();
+    const userId = input.userId === undefined ? cart.userId : input.userId;
+
+    // 0038: claim the discount use BEFORE the order exists, in one
+    // statement that also checks the caps (reserveRedemption). A
+    // zero-value discount (free shipping on a free-shipping cart) takes
+    // nothing and is not counted — the same rule the payment path used.
+    const discountId =
+      input.discountId && discountSatang > 0 ? input.discountId : null;
+    if (discountId) {
+      const claimed = await reserveRedemption(this.d1, {
+        discountId,
+        orderId,
+        userId,
+        userEmail: input.email,
+        amountSatang: discountSatang,
+      });
+      if (!claimed) throw new DiscountUnavailableError(discountId);
+    }
+    const releaseClaim = async () => {
+      if (!discountId) return;
+      try {
+        await releaseRedemption(this.d1, orderId);
+      } catch {
+        /* best-effort: an orphan reservation only over-counts one use */
+      }
+    };
 
     // Race-tolerant order number generation.
     let orderNumber = await nextOrderNumber(this.d1, now);
@@ -467,7 +567,7 @@ export class OrderService {
         await this.db.insert(shopOrders).values({
           id: orderId,
           orderNumber,
-          userId: cart.userId,
+          userId,
           email: input.email,
           // Legacy axis derived; the three real axes start at their
           // zero states (#109).
@@ -492,6 +592,8 @@ export class OrderService {
             ? JSON.stringify(input.billingAddress)
             : null,
           discountCodeSnapshot: input.discountCodeSnapshot ?? null,
+          cartId: cart.id,
+          discountId,
           createdAt: nowIso,
           updatedAt: nowIso,
           paidAt: null,
@@ -508,10 +610,20 @@ export class OrderService {
           orderNumber = await nextOrderNumber(this.d1, now);
           continue;
         }
+        await releaseClaim();
+        // 0038: UNIQUE(cart_id) — this cart already became an order (a
+        // concurrent or repeated checkout). Never a second order.
+        if (msg.includes("UNIQUE") && msg.includes("cart_id")) {
+          throw new CartError(
+            "This cart has already been checked out",
+            "CART_LOCKED",
+          );
+        }
         throw err;
       }
     }
     if (attempts >= 5) {
+      await releaseClaim();
       throw new ShopValidationError(
         "Could not allocate a unique order number after 5 attempts",
         "orderNumber",
@@ -536,13 +648,8 @@ export class OrderService {
       ).map((a) => [a.id, a.discountAllocatedSatang]),
     );
     const orderItemRows = items.map((item) => {
-      const variant = variantById.get(item.variantId);
-      if (!variant) {
-        throw new ShopValidationError(
-          `Variant ${item.variantId} no longer exists`,
-          "variantId",
-        );
-      }
+      // Existence was checked above, before anything was written.
+      const variant = variantById.get(item.variantId)!;
       const lineSubtotal = item.priceSatangAtAdd * item.quantity;
       return {
         id: nanoid(),
@@ -877,36 +984,96 @@ export class OrderService {
   }
 
   /**
+   * A paid order whose stock hold had lapsed, and whose units are no
+   * longer on the shelf (someone else bought them meanwhile). Logged
+   * loudly and written to the order timeline so the operator can refund
+   * or restock — the payment itself is never undone here.
+   */
+  private async flagStockShortfall(
+    order: Pick<ShopOrder, "id" | "orderNumber">,
+    variantId: string,
+  ): Promise<void> {
+    console.error(
+      `[shop.order] STOCK SHORTFALL on paid order ${order.orderNumber}: variant ${variantId} was paid after its hold lapsed and stock no longer covers it — refund or restock`,
+    );
+    await this.logEvent({
+      orderId: order.id,
+      kind: "note",
+      message: `Stock shortfall: variant ${variantId} was paid after its stock hold lapsed and is no longer in stock. Refund or restock this order.`,
+    });
+  }
+
+  /**
    * Commit an order's linked holds at payment (see markPaid). Still
    * held → the normal commit (on_hand and reserved both drop). Lapsed →
    * on_hand only. Never throws: the customer has already paid, so
    * inventory bookkeeping failures are logged, not raised.
    */
   private async commitLinkedHolds(
-    orderNumber: string,
+    order: Pick<ShopOrder, "id" | "orderNumber">,
     holds: Array<typeof shopInventoryReservations.$inferSelect>,
   ): Promise<void> {
+    const orderNumber = order.orderNumber;
     const nowIso = this.nowIso();
+    // A line can carry several ledger rows: the original hold that
+    // lapsed plus the one /checkout/pay re-took (reacquireOrderHolds).
+    // Each LINE moves stock exactly once: a live hold commits; only a
+    // line with no live (or committed) hold falls back to on_hand.
+    const lineHasLiveHold = new Set(
+      holds
+        .filter((h) => h.releasedAt === null || h.releaseReason === "committed")
+        .map((h) => h.cartItemId),
+    );
+    const lapsedLineSeen = new Set<string>();
     for (const hold of holds) {
       if (hold.releaseReason === "committed") continue;
+      if (hold.releasedAt !== null) {
+        if (lineHasLiveHold.has(hold.cartItemId)) continue;
+        if (lapsedLineSeen.has(hold.cartItemId)) continue;
+        lapsedLineSeen.add(hold.cartItemId);
+      }
       try {
-        if (hold.releasedAt === null) {
+        // Claim the live hold on its ledger row first (CAS): if the sweep
+        // released it a moment ago, its units are already back in
+        // `reserved`'s pool and this line takes the lapsed path instead.
+        const stillHeld =
+          hold.releasedAt === null &&
+          ((
+            (
+              await this.d1
+                .prepare(
+                  `UPDATE shop_inventory_reservations
+                   SET released_at = ?2, release_reason = 'committed'
+                   WHERE id = ?1 AND released_at IS NULL`,
+                )
+                .bind(hold.id, nowIso)
+                .run()
+            ).meta as { changes?: number }
+          )?.changes ?? 0) > 0;
+        if (stillHeld) {
           await commitVariantSaleWithComponents(
             this.d1,
             hold.variantId,
             hold.quantity,
           );
-          await this.db
-            .update(shopInventoryReservations)
-            .set({ releasedAt: nowIso, releaseReason: "committed" })
-            .where(eq(shopInventoryReservations.id, hold.id));
         } else {
           for (const part of await expandVariantForInventory(
             this.d1,
             hold.variantId,
             hold.quantity,
           )) {
-            await deductVariantOnHand(this.d1, part.variantId, part.quantity);
+            const after = await deductVariantOnHand(
+              this.d1,
+              part.variantId,
+              part.quantity,
+            );
+            // The hold lapsed and the shelf no longer covers this sale:
+            // the units were sold to someone else meanwhile. The money is
+            // in, so the order stays paid — but the operator must hear
+            // about it (refund or restock), not find a silent clamp.
+            if (after.shortBy > 0 || after.onHand < after.reserved) {
+              await this.flagStockShortfall(order, part.variantId);
+            }
           }
         }
       } catch (err) {
@@ -994,7 +1161,7 @@ export class OrderService {
       .where(eq(shopInventoryReservations.orderId, order.id))
       .all();
     if (linked.length > 0) {
-      await this.commitLinkedHolds(order.orderNumber, linked);
+      await this.commitLinkedHolds(order, linked);
     } else {
       // Orders from before 0035: no link, so the original heuristic.
       for (const item of items) {
@@ -1076,6 +1243,10 @@ export class OrderService {
     // flip guard. Tombstoning the OLD ordered cart first (it is
     // history; the fresh purchase should own the live `ordered` slot)
     // keeps this flip collision-free.
+    //
+    // 0038: only THIS order's cart. Matching by email flipped other
+    // pending orders' carts too — and anyone's, given their address.
+    // Pre-0038 orders carry no cart link and keep the email match.
     const cartsToFlip = await this.db
       .select({
         id: shopCarts.id,
@@ -1083,10 +1254,15 @@ export class OrderService {
       })
       .from(shopCarts)
       .where(
-        and(
-          eq(shopCarts.email, order.email),
-          eq(shopCarts.status, "checkout_started"),
-        ),
+        order.cartId
+          ? and(
+              eq(shopCarts.id, order.cartId),
+              eq(shopCarts.status, "checkout_started"),
+            )
+          : and(
+              eq(shopCarts.email, order.email),
+              eq(shopCarts.status, "checkout_started"),
+            ),
       );
     for (const cart of cartsToFlip) {
       const priorOrdered = await this.db
@@ -1121,6 +1297,27 @@ export class OrderService {
         .where(eq(shopCarts.id, cart.id));
     }
 
+    // 0038: finalise the discount use here, for EVERY provider — it was
+    // only ever recorded on the Beam path, so card payments left
+    // single-use codes reusable. Winner-only, idempotent, best-effort:
+    // a bookkeeping failure must never fail a paid order.
+    if (order.discountId && order.discountSatang > 0) {
+      try {
+        await finalizeRedemption(this.d1, {
+          discountId: order.discountId,
+          orderId: order.id,
+          userId: order.userId,
+          userEmail: order.email,
+          amountSatang: order.discountSatang,
+        });
+      } catch (err) {
+        console.error(
+          `[shop.order] recording the discount use for ${order.orderNumber} failed:`,
+          err instanceof Error ? err.message : err,
+        );
+      }
+    }
+
     const paidOrder: ShopOrder = {
       ...order,
       status: "paid",
@@ -1146,21 +1343,42 @@ export class OrderService {
    * Payment failed / cancelled — release reservations, mark order
    * cancelled. Idempotent.
    */
-  async markCancelled(input: { orderId: string }): Promise<void> {
+  async markCancelled(input: {
+    orderId: string;
+    /** Timeline wording; defaults to the payment-failed/abandoned text. */
+    reason?: string;
+  }): Promise<boolean> {
     const order = await this.db
       .select()
       .from(shopOrders)
       .where(eq(shopOrders.id, input.orderId))
       .limit(1)
       .get();
-    if (!order) return;
+    if (!order) return false;
     // #109: guard on the financial axis (mirrors the old legacy-status
     // guard — cancelled/refunded orders are terminal for this path).
     if (
       order.financialStatus === "cancelled" ||
       order.financialStatus === "refunded"
     ) {
-      return;
+      return false;
+    }
+
+    // Claim the transition first (CAS on the financial axis) so two
+    // cancellers — the expiry sweep and an operator, say — can never
+    // both release the same stock.
+    const nowIso = this.nowIso();
+    const claim = await this.d1
+      .prepare(
+        `UPDATE shop_orders
+         SET financial_status = 'cancelled', status = 'cancelled',
+             cancelled_at = ?2, updated_at = ?2
+         WHERE id = ?1 AND financial_status = ?3`,
+      )
+      .bind(order.id, nowIso, order.financialStatus)
+      .run();
+    if (((claim.meta as { changes?: number })?.changes ?? 0) === 0) {
+      return false;
     }
 
     const items = await this.db
@@ -1168,6 +1386,19 @@ export class OrderService {
       .from(shopOrderItems)
       .where(eq(shopOrderItems.orderId, order.id))
       .all();
+
+    // 0035 holds linked to this order say exactly which units are still
+    // held. A hold that already lapsed was given back by the sweep —
+    // releasing it again here would eat another shopper's hold. Only an
+    // unpaid order still owns holds; a paid one committed them.
+    const linkedHolds =
+      order.financialStatus === "pending"
+        ? await this.db
+            .select()
+            .from(shopInventoryReservations)
+            .where(eq(shopInventoryReservations.orderId, order.id))
+            .all()
+        : [];
 
     // Inventory unwind depends on how the stock was taken (#160 Phase
     // E). Keyed on the ORDER here — not the calling path — so an
@@ -1183,7 +1414,32 @@ export class OrderService {
     //    An unpaid external order deducted nothing → nothing to unwind.
     const isExternal =
       Boolean(order.externalSource) || order.channel === "tonbab_pos";
-    for (const item of items) {
+    if (!isExternal && linkedHolds.length > 0) {
+      for (const hold of linkedHolds) {
+        if (hold.releasedAt !== null) continue;
+        // CAS on the ledger row: whoever marks it released gives the
+        // units back — never the sweep AND this path.
+        const res = await this.d1
+          .prepare(
+            `UPDATE shop_inventory_reservations
+             SET released_at = ?2, release_reason = 'released'
+             WHERE id = ?1 AND released_at IS NULL`,
+          )
+          .bind(hold.id, nowIso)
+          .run();
+        if (((res.meta as { changes?: number })?.changes ?? 0) === 0) continue;
+        try {
+          await releaseVariantWithComponents(
+            this.d1,
+            hold.variantId,
+            hold.quantity,
+          );
+        } catch {
+          /* variant may be gone */
+        }
+      }
+    }
+    for (const item of isExternal || linkedHolds.length === 0 ? items : []) {
       try {
         if (isExternal) {
           if (
@@ -1204,16 +1460,12 @@ export class OrderService {
       }
     }
 
-    const nowIso = this.nowIso();
-    await this.db
-      .update(shopOrders)
-      .set({
-        status: deriveLegacyStatus("cancelled", order.fulfillmentStatus),
-        financialStatus: "cancelled",
-        cancelledAt: nowIso,
-        updatedAt: nowIso,
-      })
-      .where(eq(shopOrders.id, order.id));
+    // A reserved discount use goes back to the code (0038).
+    try {
+      await releaseRedemption(this.d1, order.id);
+    } catch {
+      /* best-effort: an orphan reservation only over-counts one use */
+    }
 
     this.emit(
       "order.cancelled",
@@ -1228,9 +1480,58 @@ export class OrderService {
     await this.logEvent({
       orderId: order.id,
       kind: "cancelled",
-      message: "Order cancelled (payment failed or abandoned)",
+      message: input.reason ?? "Order cancelled (payment failed or abandoned)",
       at: nowIso,
     });
+    return true;
+  }
+
+  /**
+   * Cancel UNPAID orders nobody can still be paying for (#F03/#F11):
+   * pending, created by this checkout (not an external sync), and with
+   * no activity — order creation or the last charge minted by
+   * /checkout/pay — for longer than `windowMs`. Cancelling releases any
+   * hold still live and gives a reserved discount use back.
+   *
+   * The window must outlive every charge the store hands out: Beam QRs
+   * live 30 minutes and payment links 60, but a Stripe Checkout Session
+   * stays payable for 24 hours, so the default is 48 hours from the last
+   * charge. Money that still lands on a cancelled order is not lost — the
+   * settle paths log it loudly for a manual refund or reinstatement.
+   *
+   * Bounded per run (`limit`) so a backlog cannot stall the sweep.
+   */
+  async expireStalePendingOrders(
+    now: Date = new Date(),
+    opts: { windowMs?: number; limit?: number } = {},
+  ): Promise<number> {
+    const windowMs = opts.windowMs ?? PENDING_ORDER_EXPIRY_MS;
+    if (!(windowMs > 0)) return 0;
+    const cutoff = new Date(now.getTime() - windowMs).toISOString();
+    const stale = await this.db
+      .select({ id: shopOrders.id })
+      .from(shopOrders)
+      .where(
+        and(
+          eq(shopOrders.financialStatus, "pending"),
+          isNull(shopOrders.externalSource),
+          sql`${shopOrders.updatedAt} < ${cutoff}`,
+        ),
+      )
+      .limit(opts.limit ?? 50)
+      .all();
+    let cancelled = 0;
+    for (const row of stale) {
+      if (
+        await this.markCancelled({
+          orderId: row.id,
+          reason: "Order expired unpaid",
+        })
+      ) {
+        cancelled++;
+      }
+    }
+    return cancelled;
   }
 
   /**
@@ -1892,10 +2193,13 @@ export class OrderService {
     orderNumber: string,
     email?: string,
   ): Promise<OrderWithItems | null> {
+    // Email comparison is case-insensitive, like every other access
+    // path (order-access.ts normalises both sides): addresses were
+    // stored as typed before checkout started lowercasing them.
     const conditions = email
       ? and(
           eq(shopOrders.orderNumber, orderNumber),
-          eq(shopOrders.email, email),
+          sql`lower(${shopOrders.email}) = ${email.trim().toLowerCase()}`,
         )
       : eq(shopOrders.orderNumber, orderNumber);
     const row = await this.db

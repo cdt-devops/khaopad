@@ -267,7 +267,7 @@
 
 	<div class="space-y-6">
 		{#if form?.error}
-			<div
+			<div role="alert"
 				class="rounded-md border border-destructive/50 bg-destructive/10 p-3 text-sm text-destructive"
 			>
 				{form.error}

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { isoToLocalInput, localInputOffset, TZ_OFFSET_FIELD } from '$lib/datetime-local';
 	import { resolve } from '$app/paths';
 	import { enhance } from '$app/forms';
 	import * as m from '$lib/paraglide/messages';
@@ -77,21 +78,6 @@
 			formState?.values?.commentsMode ?? existing?.commentsMode ?? 'inherit',
 	});
 
-	/**
-	 * Convert an ISO timestamp string into the format `<input type="datetime-local">`
-	 * accepts (`YYYY-MM-DDTHH:mm`). Returns `null` for missing input. The browser
-	 * will then re-emit it back to us as the same shape on submit.
-	 */
-	function isoToLocalInput(iso: string | null | undefined): string | null {
-		if (!iso) return null;
-		const d = new Date(iso);
-		if (Number.isNaN(d.getTime())) return null;
-		const pad = (n: number) => n.toString().padStart(2, '0');
-		return (
-			`${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}` +
-			`T${pad(d.getHours())}:${pad(d.getMinutes())}`
-		);
-	}
 	const seed = initialValues();
 
 	let titleEn = $state(seed.titleEn);
@@ -227,7 +213,7 @@
 	}}
 >
 	{#if formState?.error}
-		<div class="bg-destructive/10 text-destructive text-sm p-3 rounded-md">
+		<div role="alert" class="bg-destructive/10 text-destructive text-sm p-3 rounded-md">
 			{formState.error}
 		</div>
 	{/if}
@@ -258,7 +244,7 @@
 		</label>
 
 		<div class="block">
-			<span class="text-sm font-medium">{m.cms_body()}</span>
+			<label for="body_en" class="text-sm font-medium">{m.cms_body()}</label>
 			<div class="mt-1">
 				<MarkdownEditor
 					bind:this={editorEn}
@@ -326,7 +312,7 @@
 		</label>
 
 		<div class="block">
-			<span class="text-sm font-medium">{m.cms_body()}</span>
+			<label for="body_th" class="text-sm font-medium">{m.cms_body()}</label>
 			<div class="mt-1">
 				<MarkdownEditor
 					bind:this={editorTh}
@@ -404,6 +390,9 @@
 				bind:value={publishedAtLocal}
 				class="mt-1 w-full px-3 py-2 border border-input rounded-md bg-background text-sm"
 			/>
+			<!-- The browser's UTC offset for this instant, so the server reads the
+				zone-less value in the editor's zone rather than its own. -->
+			<input type="hidden" name={TZ_OFFSET_FIELD} value={localInputOffset(publishedAtLocal)} />
 			<span class="text-xs text-muted-foreground">{m.cms_published_at_help()}</span>
 			{#if scheduledNotice}
 				<span class="mt-1 inline-flex items-center gap-1.5 text-xs font-medium text-amber-700">
@@ -425,7 +414,7 @@
 							value={mode}
 							checked={commentsMode === mode}
 							onchange={() => (commentsMode = mode as CommentsMode)}
-							class="h-3.5 w-3.5"
+							class="h-5 w-5"
 						/>
 						<span class="capitalize">{mode}</span>
 					</label>
@@ -507,7 +496,7 @@
 								name="tag_ids"
 								value={tag.id}
 								bind:group={tagIds}
-								class="h-3.5 w-3.5"
+								class="h-5 w-5"
 							/>
 							<span>{tag.localizations.en?.name ?? tag.slug}</span>
 						</label>

@@ -135,3 +135,18 @@
     font-family: var(--font-display);
   }
 }
+
+/* Long unbroken strings (URLs, hashes) and wide markdown tables must not
+ * widen the page on phones: a 100-char URL or a 6-column table made the
+ * whole document scroll sideways at 375px. Tables scroll inside their own
+ * box instead; <pre> already has overflow:auto from typography. */
+@layer components {
+  .prose {
+    overflow-wrap: anywhere;
+  }
+  .prose table {
+    display: block;
+    max-width: 100%;
+    overflow-x: auto;
+  }
+}

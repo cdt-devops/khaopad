@@ -105,6 +105,13 @@ export type RefundInput = {
   amount: Satang | number;
   currency: string;
   reason?: string;
+  /**
+   * Dedupe key forwarded to the provider (Stripe `Idempotency-Key`, Beam
+   * `X-Beam-Idempotency-Key`): a resubmitted refund with the same key
+   * returns the original refund instead of moving money twice. The admin
+   * action passes its per-form nonce.
+   */
+  idempotencyKey?: string;
 };
 
 export type RefundResult =

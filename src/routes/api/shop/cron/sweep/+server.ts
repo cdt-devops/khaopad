@@ -16,10 +16,15 @@
  * checked against Beam directly and settled if paid — the safety net for
  * a payment whose webhook never arrived while nobody kept a page open.
  *
- * Returns: { reconciled, releasedReservations, abandonedCarts, ms }
+ * Returns: { reconciled, releasedReservations, abandonedCarts,
+ *            expiredOrders, recoveryEmailsSent, ms }
  */
 import { error, json } from "@sveltejs/kit";
 import { CartService } from "$plugins/shop/cart-service";
+import {
+  OrderService,
+  pendingOrderExpiryMs,
+} from "$plugins/shop/order-service";
 import { reconcilePendingBeamOrders } from "$plugins/shop/beam-reconcile.server";
 import type { SettleContext } from "$plugins/shop/beam-settle.server";
 import type { RequestHandler } from "./$types";
@@ -42,16 +47,34 @@ async function runSweep(ctx: SettleContext) {
   }
   const releasedReservations = await svc.sweepExpiredReservations(now);
   const abandonedCarts = await svc.sweepAbandonedCarts(now);
+  // Unpaid orders with no activity past the expiry window are cancelled
+  // (SHOP_PENDING_ORDER_EXPIRY_HOURS, default 48; "0" disables). Runs
+  // after reconcile, so an order Beam reports paid is settled first.
+  let expiredOrders = 0;
+  try {
+    expiredOrders = await new OrderService(env.DB).expireStalePendingOrders(
+      now,
+      { windowMs: pendingOrderExpiryMs(env.SHOP_PENDING_ORDER_EXPIRY_HOURS) },
+    );
+  } catch (err) {
+    console.warn(
+      "[shop.cron] pending-order expiry failed:",
+      err instanceof Error ? err.message : err,
+    );
+  }
 
   // v3.5 recovery emails. Fire-and-forget per cart — one Resend
   // request per eligible cart, mark sent so the next tick skips.
   // Capped by listCartsForRecoveryEmail (50/tick) so a cold-start
   // catch-up doesn't burst Resend.
+  // Opt-in (SHOP_ABANDONED_CART_EMAILS=on) — see abandoned-cart-email.ts.
   let recoveryEmailsSent = 0;
   try {
-    const { sendAbandonedCartEmail } =
+    const { abandonedCartEmailsEnabled, sendAbandonedCartEmail } =
       await import("$plugins/shop/abandoned-cart-email");
-    const eligible = await svc.listCartsForRecoveryEmail(now);
+    const eligible = abandonedCartEmailsEnabled(env)
+      ? await svc.listCartsForRecoveryEmail(now)
+      : [];
     for (const cart of eligible) {
       // Mark before sending. If the send fails we've burned this cart's
       // one recovery attempt, which is the cheaper failure: marking
@@ -65,6 +88,22 @@ async function runSweep(ctx: SettleContext) {
     // eslint-disable-next-line no-console
     console.warn(
       "[shop.cron] recovery email pass failed:",
+      err instanceof Error ? err.message : err,
+    );
+  }
+
+  // Housekeeping: stale rate-limit counters and back-in-stock signups
+  // that were never confirmed.
+  try {
+    const { pruneRateLimits } = await import("$lib/server/shop/rate-limit");
+    const { pruneUnconfirmedBackInStock } =
+      await import("$plugins/shop/back-in-stock");
+    await pruneRateLimits(env.DB, now.getTime());
+    await pruneUnconfirmedBackInStock(env.DB, now);
+  } catch (err) {
+    // eslint-disable-next-line no-console
+    console.warn(
+      "[shop.cron] prune pass failed:",
       err instanceof Error ? err.message : err,
     );
   }
@@ -83,6 +122,7 @@ async function runSweep(ctx: SettleContext) {
     reconciled,
     releasedReservations,
     abandonedCarts,
+    expiredOrders,
     recoveryEmailsSent,
     ms,
   };
@@ -119,7 +159,13 @@ export const POST: RequestHandler = async ({
   const env = platform?.env;
   if (!env) throw error(503, "Platform not ready");
   if (!guard(request, env)) throw error(401, "Invalid or missing token");
-  const result = await runSweep({ env, content: locals.content, url, request });
+  const result = await runSweep({
+    env,
+    content: locals.content,
+    url,
+    request,
+    platform,
+  });
   return json({ ok: true, ...result });
 };
 
@@ -134,6 +180,12 @@ export const GET: RequestHandler = async ({
   const env = platform?.env;
   if (!env) throw error(503, "Platform not ready");
   if (!guard(request, env)) throw error(401, "Invalid or missing token");
-  const result = await runSweep({ env, content: locals.content, url, request });
+  const result = await runSweep({
+    env,
+    content: locals.content,
+    url,
+    request,
+    platform,
+  });
   return json({ ok: true, ...result });
 };

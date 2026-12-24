@@ -44,7 +44,7 @@
 	</form>
 
 	{#if form?.error}
-		<p class="text-sm text-destructive">{form.error}</p>
+		<p role="alert" class="text-sm text-destructive">{form.error}</p>
 	{/if}
 	{#if form?.success}
 		<p class="text-sm text-green-700 dark:text-green-300">Sent ✓</p>

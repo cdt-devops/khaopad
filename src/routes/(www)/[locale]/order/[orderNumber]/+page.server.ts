@@ -27,6 +27,7 @@ import { ShopValidationError } from "$plugins/shop/service";
 import { clearCartSession } from "$plugins/shop/cart-cookie";
 import { carrierLabel, trackingUrl } from "$plugins/shop/carriers";
 import { canViewOrder } from "$lib/server/shop/order-access";
+import { orderEmailThrottle } from "$lib/server/shop/rate-limit";
 import type { Actions, PageServerLoad } from "./$types";
 
 export const load: PageServerLoad = async ({
@@ -35,6 +36,7 @@ export const load: PageServerLoad = async ({
   url,
   cookies,
   locals,
+  request,
 }) => {
   const env = platform?.env;
   if (!env) throw error(503, "Platform not ready");
@@ -51,6 +53,7 @@ export const load: PageServerLoad = async ({
       email: url.searchParams.get("email"),
       cookies,
       secret: env.BETTER_AUTH_SECRET,
+      throttle: orderEmailThrottle(env, request),
     }))
   ) {
     throw error(404, "Order not found");
@@ -219,6 +222,7 @@ export const actions: Actions = {
         email,
         cookies,
         secret: env.BETTER_AUTH_SECRET,
+        throttle: orderEmailThrottle(env, request),
       }))
     ) {
       return fail(404, { error: "not_found" });

@@ -14,7 +14,7 @@
 import { error } from "@sveltejs/kit";
 import { drizzle } from "drizzle-orm/d1";
 import { eq } from "drizzle-orm";
-import { marked } from "marked";
+import { renderMarkdown } from "$lib/markdown";
 import { toLocale, SUPPORTED_LOCALES } from "$lib/i18n";
 import { canonicalUrl, resolveOrigin, type PageSeo } from "$lib/seo";
 import type { Locale } from "$lib/server/content/types";
@@ -105,7 +105,7 @@ export const load: PageServerLoad = async ({ params, url, platform }) => {
   }
 
   const descriptionHtml = localization.descriptionMarkdown
-    ? await marked.parse(localization.descriptionMarkdown, { async: true })
+    ? renderMarkdown(localization.descriptionMarkdown)
     : null;
 
   const jsonLd = buildCollectionJsonLd({
