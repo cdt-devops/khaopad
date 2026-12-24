@@ -5,6 +5,7 @@
  * Product list shows title (English localization), current status,
  * price-from (min variant price), and in-stock badge.
  */
+import { background } from "$lib/server/background";
 import { error, fail, redirect } from "@sveltejs/kit";
 import { hasRole } from "$lib/server/auth/permissions";
 import { logAudit } from "$lib/server/audit";
@@ -91,10 +92,13 @@ export const actions: Actions = {
       change: "archived",
     });
     // #113: fire the registered product.updated event on the write path.
-    void dispatchEvent(locals.content, {
-      event: "product.updated",
-      payload: { id, change: "status", status: "archived" },
-    });
+    background(
+      platform,
+      dispatchEvent(locals.content, {
+        event: "product.updated",
+        payload: { id, change: "status", status: "archived" },
+      }),
+    );
     return { success: true };
   },
   delete: async ({ request, locals, platform }) => {
@@ -167,10 +171,13 @@ export const actions: Actions = {
             await svc.updateProductStatus(id, status);
             // #113: product.updated fires per id, same as the single
             // archive action.
-            void dispatchEvent(locals.content, {
-              event: "product.updated",
-              payload: { id, change: "status", status },
-            });
+            background(
+              platform,
+              dispatchEvent(locals.content, {
+                event: "product.updated",
+                payload: { id, change: "status", status },
+              }),
+            );
           }
         }),
       );

@@ -1,3 +1,4 @@
+import { background } from "$lib/server/background";
 import { toLocale, SUPPORTED_LOCALES } from "$lib/i18n";
 import { canonicalUrl, resolveOrigin, type PageSeo } from "$lib/seo";
 import { trackView, logSearch } from "$lib/server/analytics";
@@ -126,13 +127,19 @@ export const load: PageServerLoad = async ({
   // analytics consent — but only the page-view counter is consent-gated.
   if (platform?.env?.DB) {
     const consent = parseConsent(cookies.get(CONSENT_COOKIE));
-    void trackView(
-      platform.env.DB,
-      { path: url.pathname, kind: "blog_index" },
-      consent,
+    background(
+      platform,
+      trackView(
+        platform.env.DB,
+        { path: url.pathname, kind: "blog_index" },
+        consent,
+      ),
     );
     if (q) {
-      void logSearch(platform.env.DB, q, articles.items.length === 0);
+      background(
+        platform,
+        logSearch(platform.env.DB, q, articles.items.length === 0),
+      );
     }
   }
 

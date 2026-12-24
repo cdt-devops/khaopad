@@ -21,6 +21,7 @@
  * Logging carries order numbers and event types only — never customer
  * email or addresses (no-PII policy, same as the Beam route).
  */
+import { background } from "$lib/server/background";
 import { json } from "@sveltejs/kit";
 import { resolveProviderForRequest } from "$plugins/shop/beam-config.server";
 import { OrderService } from "$plugins/shop/order-service";
@@ -125,7 +126,7 @@ export const POST: RequestHandler = async ({
 
   const orderSvc = new OrderService(env.DB, {
     emitEvent: (event, payload) =>
-      void dispatchEvent(locals.content, { event, payload }),
+      background(platform, dispatchEvent(locals.content, { event, payload })),
   });
 
   // Dashboard/API refunds (`charge.refunded`) — mirrors the Beam
@@ -284,17 +285,23 @@ export const POST: RequestHandler = async ({
   // flag so Stripe retries never re-send. Both best-effort — a Resend
   // or LINE hiccup must never fail the webhook.
   if (paid.justPaid) {
-    sendOrderReceipt(env, paid).catch(() => {
-      /* email module already logs failures */
-    });
-    void (async () => {
-      const settings = await locals.content.getSettings().catch(() => null);
-      await notifyNewOrder(env, paid, {
-        notifyEmail: settings?.shopNotifyEmail ?? null,
-      });
-    })().catch(() => {
-      /* notify module already logs failures */
-    });
+    background(
+      platform,
+      sendOrderReceipt(env, paid).catch(() => {
+        /* email module already logs failures */
+      }),
+    );
+    background(
+      platform,
+      (async () => {
+        const settings = await locals.content.getSettings().catch(() => null);
+        await notifyNewOrder(env, paid, {
+          notifyEmail: settings?.shopNotifyEmail ?? null,
+        });
+      })().catch(() => {
+        /* notify module already logs failures */
+      }),
+    );
   }
   // Purchase analytics. The Beam route joins the funnel through the
   // ordered cart's session id; card checkouts route through the same

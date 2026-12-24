@@ -119,7 +119,13 @@ export const POST: RequestHandler = async ({
   const env = platform?.env;
   if (!env) throw error(503, "Platform not ready");
   if (!guard(request, env)) throw error(401, "Invalid or missing token");
-  const result = await runSweep({ env, content: locals.content, url, request });
+  const result = await runSweep({
+    env,
+    content: locals.content,
+    url,
+    request,
+    platform,
+  });
   return json({ ok: true, ...result });
 };
 
@@ -134,6 +140,12 @@ export const GET: RequestHandler = async ({
   const env = platform?.env;
   if (!env) throw error(503, "Platform not ready");
   if (!guard(request, env)) throw error(401, "Invalid or missing token");
-  const result = await runSweep({ env, content: locals.content, url, request });
+  const result = await runSweep({
+    env,
+    content: locals.content,
+    url,
+    request,
+    platform,
+  });
   return json({ ok: true, ...result });
 };

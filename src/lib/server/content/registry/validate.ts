@@ -6,6 +6,7 @@
  * fall back on: `dataJson` will happily store anything. Every value
  * therefore gets checked here, on the way in.
  */
+import { isValidEmail } from "$lib/email";
 import type { CollectionField, FieldType } from "./schema";
 import {
   RegistryError,
@@ -17,8 +18,6 @@ import {
 
 /** ISO-8601 date (`2026-07-30`). */
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
-/** Pragmatic email check — deliberately not RFC 5322. */
-const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 /**
  * Coerce and validate one field value.
@@ -60,7 +59,7 @@ export function validateFieldValue(
     case "email": {
       const s = expectString(field.apiId, raw);
       checkTextConstraints(field.apiId, s, config as TextFieldConfig);
-      if (!EMAIL_RE.test(s)) {
+      if (!isValidEmail(s)) {
         throw new RegistryError(
           `Field "${field.apiId}" is not a valid email address`,
           "INVALID_VALUE",

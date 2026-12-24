@@ -60,6 +60,17 @@ type = "ratelimit"
 namespace_id = "1821"
 simple = { limit = 5, period = 10 }
 
+# ─── Analytics beacon rate limiting ───────────────────────────
+# Per-IP cap on POST /api/analytics/track (key `analytics|<ip hash>`).
+# Optional: without it the beacon still enforces its 4 KB body cap,
+# same-origin check and event whitelist. Generous on purpose: one page
+# view sends a handful of beacons, and an office shares one address.
+[[unsafe.bindings]]
+name = "ANALYTICS_RATE_LIMITER"
+type = "ratelimit"
+namespace_id = "1822"
+simple = { limit = 60, period = 60 }
+
 [[kv_namespaces]]
 binding = "CONTENT_CACHE"
 id = "PRODUCTION_KV_ID"

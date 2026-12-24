@@ -1,3 +1,4 @@
+import { background } from "$lib/server/background";
 import { error, redirect } from "@sveltejs/kit";
 import { renderMarkdown } from "$lib/markdown";
 import { toLocale, SUPPORTED_LOCALES } from "$lib/i18n";
@@ -84,10 +85,13 @@ export const load: PageServerLoad = async ({
 
   if (platform?.env?.DB) {
     const consent = parseConsent(cookies.get(CONSENT_COOKIE));
-    void trackView(
-      platform.env.DB,
-      { path: url.pathname, kind: "page", refId: page.id },
-      consent,
+    background(
+      platform,
+      trackView(
+        platform.env.DB,
+        { path: url.pathname, kind: "page", refId: page.id },
+        consent,
+      ),
     );
   }
 

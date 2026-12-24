@@ -20,6 +20,13 @@ import { localeFromPathname } from "$lib/i18n";
 import { R2MediaService } from "$lib/server/media";
 import { initPlugins } from "$lib/plugins";
 import { injectAppHead } from "$lib/server/app-head";
+import { cacheControlFor } from "$lib/server/http/cache-policy";
+import {
+  TURNSTILE_CSP,
+  extendCsp,
+  mergeCspAdditions,
+} from "$lib/server/http/csp";
+import { analyticsPageViewHook } from "$lib/server/analytics/page-view-hook";
 
 /**
  * Surface detection hook.
@@ -310,78 +317,45 @@ function isAdminPath(path: string): boolean {
 }
 
 /**
- * Personal-state storefront paths (#146): pages whose rendered HTML is
- * derived from the visitor's cart cookie or an order lookup. Caching
- * these `public` served one visitor's cart — and on /order/[n], their
- * order details — to every other visitor on the same PoP for up to five
- * minutes, and made every cart mutation look broken (the post-mutation
- * reload re-served the pre-mutation copy while D1 was correct all
- * along).
+ * Cache-control hook.
  *
- * Matches both the localized paths (/{locale}/cart, the real pages
- * after #141) and the unprefixed ones (redirect stubs — a 303 keyed on
- * a cookie is exactly as personal as the page it forwards to).
- */
-function isShopFunnelPath(path: string): boolean {
-  // `account` (v3.17 D1) is per-visitor by definition: order history +
-  // saved addresses. Public-caching it would serve one customer's
-  // orders to the next visitor on the same PoP — same failure mode as
-  // the original cart bug.
-  return /^(?:\/[a-z]{2})?\/(cart|checkout|lookup|order|account)(\/|$)/.test(
-    path,
-  );
-}
-
-/**
- * v1.9 cache-control hook.
+ * The whole policy, and the contract it implements, lives in
+ * `$lib/server/http/cache-policy.ts` (unit-tested there). In short:
  *
- * Sets sensible defaults at the edge so Cloudflare's cache fronts the
- * worker for stable public reads, and never caches authenticated CMS
- * surfaces. Only sets the header when the response doesn't already
- * have one (so per-route overrides — e.g. /sitemap.xml, /robots.txt,
- * /api/health — keep their explicit values).
+ * - /admin/*                   → no-store
+ * - status >= 400              → no-store (never replay a failure)
+ * - response sets a cookie     → private, no-store
+ * - shop funnel, /api/*        → no-store (per-visitor state, #146)
+ * - /api/media/* (2xx)         → public, max-age=86400, swr=604800
+ * - request carries a consent / cart / session cookie, or a signed-in
+ *   user                       → private, no-store
+ * - /blog/[slug]               → public, max-age=120, s-maxage=600
+ * - everything else            → public, max-age=60, s-maxage=300
  *
- * - /admin/*           → no-store (authenticated, must always be fresh)
- * - shop funnel      → no-store (per-visitor cart/order state, #146)
- * - /api/auth/*      → no-store (auth state)
- * - /api/media/*     → public, max-age=86400, stale-while-revalidate=604800
- *                      (R2 blobs are immutable per id+key, very cacheable)
- * - /api/*           → no-store (default API endpoints)
- * - /blog/[slug]     → public, max-age=120, s-maxage=600, swr=86400
- *                      (read-heavy, edits rare; SWR keeps things snappy)
- * - everything else  → public, max-age=60, s-maxage=300, swr=86400
- *
- * Edge caches honor `s-maxage`; browsers honor `max-age`. SWR lets us
- * serve a slightly stale version while a single revalidation hits the
- * worker — visitor sees a fast response, content stays fresh on the
- * order of minutes.
+ * adapter-cloudflare stores every public response in `caches.default`
+ * keyed by URL only and serves it before any hook runs, so a public
+ * response must never carry one visitor's state.
  */
 const cacheHook: Handle = async ({ event, resolve }) => {
   const response = await resolve(event);
-  if (response.headers.has("cache-control")) return response;
-
-  const path = event.url.pathname;
-  let value: string;
-  if (path === "/admin" || path.startsWith("/admin/")) {
-    value = "no-store";
-  } else if (isShopFunnelPath(path)) {
-    // Cart/checkout/order HTML is per-visitor state (#146). `private`
-    // would only stop shared caches; `no-store` also stops the browser
-    // from replaying a pre-mutation cart on back/forward.
-    value = "no-store";
-  } else if (path.startsWith("/api/auth/") || path === "/api/consent") {
-    value = "no-store";
-  } else if (path.startsWith("/api/media/")) {
-    value = "public, max-age=86400, stale-while-revalidate=604800";
-  } else if (path.startsWith("/api/")) {
-    value = "no-store";
-  } else if (path.match(/\/blog\/[^/]+$/)) {
-    value = "public, max-age=120, s-maxage=600, stale-while-revalidate=86400";
-  } else {
-    value = "public, max-age=60, s-maxage=300, stale-while-revalidate=86400";
+  const value = cacheControlFor({
+    path: event.url.pathname,
+    status: response.status,
+    cookieHeader: event.request.headers.get("cookie"),
+    signedIn: !!event.locals.user,
+    setsCookie: response.headers.has("set-cookie"),
+    existing: response.headers.get("cache-control"),
+  });
+  if (value === null) return response;
+  try {
+    response.headers.set("cache-control", value);
+    return response;
+  } catch {
+    // Immutable headers (a Response passed through from fetch()).
+    const copy = new Response(response.body, response);
+    copy.headers.set("cache-control", value);
+    return copy;
   }
-  response.headers.set("cache-control", value);
-  return response;
 };
 
 /**
@@ -413,6 +387,8 @@ const cacheHook: Handle = async ({ event, resolve }) => {
  *   includeSubDomains; no `preload` (a one-way commitment each deployer
  *   should opt into deliberately). Plain-http requests never get this
  *   far: `httpsRedirectHook` sends them to https first.
+ * - Runtime third-party origins (Web Analytics, Turnstile) are appended
+ *   to the generated CSP below, only when configured
  */
 const SECURITY_HEADERS_STATIC: Record<string, string> = {
   "X-Content-Type-Options": "nosniff",
@@ -457,6 +433,23 @@ const securityHeadersHook: Handle = async ({ event, resolve }) => {
     response.headers.set("X-Robots-Tag", "noindex, nofollow");
   }
 
+  // Runtime-configured third-party origins (Web Analytics beacon,
+  // Turnstile) are appended to SvelteKit's policy only when configured,
+  // so a stock install keeps the strict build-time CSP.
+  const csp = response.headers.get("content-security-policy");
+  if (csp) {
+    const additions = mergeCspAdditions(
+      event.locals.cspAdditions,
+      event.platform?.env?.TURNSTILE_SITE_KEY ? TURNSTILE_CSP : null,
+    );
+    if (additions) {
+      response.headers.set(
+        "content-security-policy",
+        extendCsp(csp, additions),
+      );
+    }
+  }
+
   // NOTE: the CSP is deliberately NOT set here. SvelteKit generates it
   // (svelte.config.js `kit.csp`) so it can attach a nonce to its own
   // inline hydration bootstrap. A hand-written policy here would clobber
@@ -486,86 +479,6 @@ const pluginInitHook: Handle = async ({ event, resolve }) => {
     await initPlugins({ env });
   }
   return resolve(event);
-};
-
-/**
- * Analytics page_view hook — fires ONCE per public HTML page load.
- *
- * Skip conditions (in order of frequency):
- *   - Non-GET (POST/PATCH/DELETE/etc. — not a page view)
- *   - Admin surface (/admin/* — internal traffic, not audience metric)
- *   - API routes (/api/* — data endpoints, not pages)
- *   - Static asset paths (favicon, sitemap.xml, robots.txt, RSS)
- *   - Response with Accept header pointing at JSON (SvelteKit client
- *     navigation prefetch fetches JSON, not HTML)
- *
- * Fired AFTER resolve() so the response status is known — a 4xx/5xx
- * doesn't count as a page view. Fire-and-forget: never blocks the
- * response.
- */
-const analyticsPageViewHook: Handle = async ({ event, resolve }) => {
-  const response = await resolve(event);
-  // Late-bind the import so a broken analytics module never breaks
-  // the whole hook chain.
-  try {
-    if (event.request.method !== "GET") return response;
-    if (event.locals.surface === "admin") return response;
-    if (!event.locals.platformReady) return response;
-    const path = event.url.pathname;
-    if (
-      path.startsWith("/api/") ||
-      path.startsWith("/_app/") ||
-      path === "/favicon.png" ||
-      path === "/favicon.ico" ||
-      path === "/robots.txt" ||
-      path.startsWith("/sitemap") ||
-      path.startsWith("/feed")
-    ) {
-      return response;
-    }
-    // SPA client-navigation data fetches — SvelteKit hits
-    // `/<path>/__data.json?...` on every soft nav; if we don't skip
-    // these, every navigation fires TWO page_views (initial SSR + the
-    // subsequent data-only fetch). The `Accept: application/json`
-    // check from the initial commit isn't reliable — SvelteKit sends
-    // default Accept. Filter on the URL shape + on SvelteKit's
-    // `isDataRequest` flag (set by the runtime for internal fetches).
-    if (
-      path.endsWith("/__data.json") ||
-      event.url.searchParams.has("x-sveltekit-invalidated") ||
-      // isDataRequest exists on SvelteKit >=2 for exactly this case
-      (event as unknown as { isDataRequest?: boolean }).isDataRequest === true
-    ) {
-      return response;
-    }
-    // Count only successful renders (2xx). 3xx redirects don't count
-    // as viewed pages — an auth redirect at `/admin` → `/admin/login`
-    // shouldn't inflate homepage view counts. 4xx/5xx errors also
-    // aren't real content-served pages.
-    if (response.status >= 300) return response;
-    const env = event.platform?.env;
-    if (!env) return response;
-    const { track, buildEventContext } =
-      await import("$lib/server/analytics/track");
-    const { ensureCartSession } = await import("$plugins/shop/cart-cookie");
-    const sessionId = ensureCartSession(event.cookies);
-    const localeMatch = /^\/([a-z]{2})\//.exec(path);
-    void track(
-      env.DB,
-      "page_view",
-      { title: undefined },
-      buildEventContext({
-        url: event.url,
-        request: event.request,
-        sessionId,
-        userId: event.locals.user?.id ?? null,
-        locale: localeMatch?.[1] ?? event.locals.locale ?? "en",
-      }),
-    );
-  } catch {
-    /* analytics failure never blocks a request */
-  }
-  return response;
 };
 
 /**

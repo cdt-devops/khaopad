@@ -17,6 +17,7 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { hasRole } from "$lib/server/auth/permissions";
+import { isShopFunnelPath } from "$lib/server/http/cache-policy";
 import type { AuthUser } from "$lib/server/auth/types";
 import { load } from "./admin/+layout.server";
 
@@ -159,12 +160,9 @@ describe("phase D wiring (source pins)", () => {
     expect(page).toContain('content="noindex, follow"');
     expect(page).toMatch(/<title>\{m\./);
     expect(page).toContain("$lib/paraglide/messages");
-    // Per-visitor page — must ride the no-store branch in cacheHook.
-    const hooks = readFileSync(R("../../hooks.server.ts"), "utf8");
-    const fnMatch = hooks.match(/function isShopFunnelPath[\s\S]*?\n\}/);
-    const re = fnMatch?.[0].match(/\/(\^.*?)\/\.test/)?.[1];
-    expect(re).toBeTruthy();
-    expect(new RegExp(re!).test("/th/account")).toBe(true);
-    expect(new RegExp(re!).test("/account")).toBe(true);
+    // Per-visitor page — must ride the no-store branch of the cache
+    // policy that cacheHook applies.
+    expect(isShopFunnelPath("/th/account")).toBe(true);
+    expect(isShopFunnelPath("/account")).toBe(true);
   });
 });
