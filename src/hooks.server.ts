@@ -1,7 +1,13 @@
 import type { Handle } from "@sveltejs/kit";
 import { sequence } from "@sveltejs/kit/hooks";
+import { dev } from "$app/environment";
 import * as paraglideRuntime from "$lib/paraglide/runtime.js";
 import { createAuth, authEnvFrom } from "$lib/server/auth";
+import {
+  HSTS_VALUE,
+  httpsRedirectTarget,
+  isBlockedAdminWrite,
+} from "$lib/server/auth/guards";
 import {
   escapeHtml,
   nullContentPlaceholder,
@@ -401,7 +407,12 @@ const cacheHook: Handle = async ({ event, resolve }) => {
  * - `X-Content-Type-Options: nosniff` — kills MIME sniffing attacks
  * - `Referrer-Policy: strict-origin-when-cross-origin` — narrows leakage
  * - `Permissions-Policy` — denies sensor/camera/mic access we never use
- * - HSTS is set by Cloudflare in front of the Worker; not our job
+ * - `Strict-Transport-Security` — set here on every https response.
+ *   Cloudflare only adds HSTS when it is switched on in the zone's
+ *   SSL/TLS settings, so the Worker must not assume it. One year with
+ *   includeSubDomains; no `preload` (a one-way commitment each deployer
+ *   should opt into deliberately). Plain-http requests never get this
+ *   far: `httpsRedirectHook` sends them to https first.
  */
 const SECURITY_HEADERS_STATIC: Record<string, string> = {
   "X-Content-Type-Options": "nosniff",
@@ -415,6 +426,14 @@ const securityHeadersHook: Handle = async ({ event, resolve }) => {
 
   for (const [name, value] of Object.entries(SECURITY_HEADERS_STATIC)) {
     if (!response.headers.has(name)) response.headers.set(name, value);
+  }
+  // Browsers ignore HSTS received over plain http, so only send it on
+  // https (which also keeps it off http://localhost in dev).
+  if (
+    event.url.protocol === "https:" &&
+    !response.headers.has("Strict-Transport-Security")
+  ) {
+    response.headers.set("Strict-Transport-Security", HSTS_VALUE);
   }
 
   // Keep non-production workers out of search indexes (#145).
@@ -549,7 +568,53 @@ const analyticsPageViewHook: Handle = async ({ event, resolve }) => {
   return response;
 };
 
+/**
+ * HTTPS redirect. A request that reaches the Worker over plain http
+ * (Cloudflare's "Always Use HTTPS" off, a workers.dev route) is sent to
+ * the https URL with a 301 before any session cookie is read. Skipped in
+ * `vite dev` and for local / IP-literal hosts (`wrangler dev`).
+ */
+const httpsRedirectHook: Handle = async ({ event, resolve }) => {
+  const target = httpsRedirectTarget(event.url, dev);
+  if (target) {
+    return new Response(null, {
+      status: 301,
+      headers: { Location: target, "Cache-Control": "no-store" },
+    });
+  }
+  return resolve(event);
+};
+
+/**
+ * Admin write guard — backstop for form actions.
+ *
+ * The admin layout's staff gate runs in `load`, which SvelteKit does NOT
+ * run before a form action. So any non-GET request to /admin/* needs a
+ * staff session here, except the pre-auth pages (login, signup, password
+ * reset, invitation accept). Every action still carries its own role
+ * check; this only stops an action that forgot one from being reachable
+ * by a customer or anonymous session. Placed after authHook (needs
+ * `locals.user`) and inside cacheHook/securityHeadersHook so the 403
+ * still gets `no-store` and the security headers.
+ */
+const adminWriteGuardHook: Handle = async ({ event, resolve }) => {
+  if (
+    isBlockedAdminWrite(
+      event.request.method,
+      event.url.pathname,
+      event.locals.user,
+    )
+  ) {
+    return new Response("Forbidden", {
+      status: 403,
+      headers: { "Content-Type": "text/plain; charset=utf-8" },
+    });
+  }
+  return resolve(event);
+};
+
 export const handle = sequence(
+  httpsRedirectHook,
   surfaceHook,
   bindingsHook,
   configurationGuardHook,
@@ -558,5 +623,6 @@ export const handle = sequence(
   authHook,
   cacheHook,
   securityHeadersHook,
+  adminWriteGuardHook,
   analyticsPageViewHook,
 );
