@@ -10,6 +10,7 @@ import {
   canSeeInvitationToken,
 } from "$lib/server/auth/permissions";
 import { logAudit } from "$lib/server/audit";
+import { deleteUserAccount } from "$lib/server/admin/delete-user";
 import {
   createInvitation,
   findInvitationById,
@@ -219,19 +220,12 @@ export const actions: Actions = {
       }
     }
 
-    try {
-      const db = drizzle(platform.env.DB, { schema });
-      await db.delete(schema.users).where(eq(schema.users.id, id));
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      // Foreign-key block: this user still authors articles.
-      if (/FOREIGN KEY|constraint/i.test(msg)) {
-        return fail(400, {
-          error:
-            "This user still authors articles. Reassign or delete those articles before removing the account.",
-        });
-      }
-      return fail(500, { error: msg });
+    const removed = await deleteUserAccount(
+      drizzle(platform.env.DB, { schema }),
+      id,
+    );
+    if (!removed.ok) {
+      return fail(removed.status, { error: removed.error });
     }
 
     await logAudit(platform.env.DB, locals.user!.id, "user.delete", id, {

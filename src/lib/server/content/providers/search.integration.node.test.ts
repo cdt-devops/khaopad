@@ -101,10 +101,10 @@ describe("searchArticles with malformed FTS5 syntax", () => {
 });
 
 describe("quoteFtsTerms", () => {
-  it("quotes every term, keeps a trailing * prefix, drops quotes", () => {
+  it("quotes every term, keeps a trailing * prefix, drops quotes and parens", () => {
     expect(quoteFtsTerms("foo AND")).toBe('"foo" "AND"');
     expect(quoteFtsTerms('"unbalanced')).toBe('"unbalanced"');
-    expect(quoteFtsTerms("NEAR( khao*")).toBe('"NEAR(" "khao"*');
+    expect(quoteFtsTerms("NEAR( khao*")).toBe('"NEAR" "khao"*');
     expect(quoteFtsTerms('" * **')).toBeNull();
   });
 });

@@ -27,6 +27,7 @@ import {
   mergeCspAdditions,
 } from "$lib/server/http/csp";
 import { analyticsPageViewHook } from "$lib/server/analytics/page-view-hook";
+import { installParaglideAsyncStorage } from "$lib/server/i18n/paraglide-storage";
 
 /**
  * Surface detection hook.
@@ -230,24 +231,7 @@ let paraglideAsyncStorageInstalled = false;
 function ensureParaglideAsyncStorage(): void {
   if (paraglideAsyncStorageInstalled) return;
   paraglideAsyncStorageInstalled = true;
-  if (paraglideRuntime.serverAsyncLocalStorage) return;
-  type ParaglideServerStore = {
-    locale: import("$lib/paraglide/runtime.js").Locale;
-    origin: string;
-    messageCalls: Set<string>;
-  };
-  const store: { current?: ParaglideServerStore } = {};
-  paraglideRuntime.overwriteServerAsyncLocalStorage({
-    getStore() {
-      return store.current;
-    },
-    run(s, callback) {
-      store.current = s as ParaglideServerStore;
-      return Promise.resolve(callback()).finally(() => {
-        store.current = undefined;
-      });
-    },
-  });
+  installParaglideAsyncStorage(paraglideRuntime);
 }
 
 /**
