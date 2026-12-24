@@ -166,7 +166,7 @@ Cloudflare bindings are provisioned once (`pnpm setup` runs all three), then ref
 | ---------------------- | --------------------------------------- | --------------------------------------------------------------------------- |
 | Bindings               | `wrangler.toml` `[[d1_databases]]` etc. | `DB`, `MEDIA_BUCKET`                                                        |
 | Plain vars             | `wrangler.toml` `[vars]`                | `SUPPORTED_LOCALES`, `DEFAULT_LOCALE`, `PUBLIC_SITE_URL`, `BETTER_AUTH_URL` |
-| Cloudflare secrets     | `wrangler secret put`                   | `BETTER_AUTH_SECRET` (`openssl rand -base64 32`)                            |
+| Cloudflare secrets     | `wrangler secret put`                   | `BETTER_AUTH_SECRET` (`openssl rand -base64 32`), `CRON_SECRET`             |
 | GitHub Actions secrets | repo/org → Settings → Secrets           | `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`                             |
 
 Secrets are **never** committed to `wrangler.toml` — they leak to the dashboard and CI logs. Integration credentials (payments, email) can instead be managed at `/admin/settings/secrets` (AES-GCM encrypted at rest; env always wins). `BETTER_AUTH_SECRET` itself stays a Cloudflare secret — it is the root of trust.
@@ -203,18 +203,18 @@ There are two i18n layers, kept deliberately separate: **Paraglide** message key
 
 ## Scripts
 
-| Command                   | Description                                           |
-| ------------------------- | ----------------------------------------------------- |
-| `pnpm dev`                | Local dev server (plain Vite)                         |
-| `pnpm wrangler:dev`       | Local dev with D1/R2/KV simulators                    |
-| `pnpm build`              | Production build                                      |
-| `pnpm test`               | Full test suite                                       |
-| `pnpm run guard:css`      | CSS-inventory render-regression guard                 |
-| `pnpm run guard:contract` | Theme-contract guard ([docs](docs/THEME-CONTRACT.md)) |
-| `pnpm db:generate`        | Generate migration from schema changes                |
-| `pnpm db:migrate`         | Apply migrations locally                              |
-| `pnpm db:migrate:remote`  | Apply migrations to production D1                     |
-| `pnpm deploy`             | Build + deploy to Cloudflare Workers                  |
+| Command                                          | Description                                           |
+| ------------------------------------------------ | ----------------------------------------------------- |
+| `pnpm dev`                                       | Local dev server (plain Vite)                         |
+| `pnpm wrangler:dev`                              | Local dev with D1/R2/KV simulators                    |
+| `pnpm build`                                     | Production build                                      |
+| `pnpm test`                                      | Full test suite                                       |
+| `pnpm run guard:css`                             | CSS-inventory render-regression guard                 |
+| `pnpm run guard:contract`                        | Theme-contract guard ([docs](docs/THEME-CONTRACT.md)) |
+| `pnpm db:generate`                               | Generate migration from schema changes                |
+| `pnpm db:migrate`                                | Apply migrations locally                              |
+| `pnpm db:migrate:remote:staging` / `:production` | Apply migrations to that env's remote D1              |
+| `pnpm run deploy:staging` / `deploy:production`  | Build + deploy that env to Cloudflare Workers         |
 
 ## Version history
 
