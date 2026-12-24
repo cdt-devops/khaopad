@@ -744,16 +744,17 @@ describe("route wiring", () => {
     ]) {
       let src = routeSource(path);
       if (path === "(www)/[locale]/cart/+page.server.ts") {
-        // The one exception: a recovery-email link (?restore=<signed,
-        // single-use token>) copies items into the visitor's own cart,
-        // so that branch may create one. Only behind a valid token.
-        const start = src.indexOf("if (sourceCartId) {");
-        const end = src.indexOf("restoreRecoveredCart(", start);
-        expect(start, "restore branch is token-gated").toBeGreaterThan(-1);
-        expect(src.indexOf("verifyRestoreToken(")).toBeLessThan(start);
-        expect(src.indexOf(".ensureCart(")).toBeGreaterThan(start);
-        expect(src.indexOf(".ensureCart(")).toBeLessThan(end);
-        src = src.slice(0, start) + src.slice(end);
+        // The one exception is the `restore` form action (a POST, never
+        // the load): a recovery-email link's button copies items into
+        // the visitor's own cart, so it may create one, and only after
+        // the signed token checks out.
+        const actionsAt = src.indexOf("export const actions");
+        expect(actionsAt, "restore is a form action").toBeGreaterThan(-1);
+        const action = src.slice(actionsAt);
+        const verified = action.indexOf("verifyRestoreToken(");
+        expect(verified).toBeGreaterThan(-1);
+        expect(action.indexOf(".ensureCart(")).toBeGreaterThan(verified);
+        src = src.slice(0, actionsAt);
       }
       expect(src, path).not.toMatch(/\.ensureCart\(/);
       expect(src, path).not.toMatch(/= ensureCartSession\(/);

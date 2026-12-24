@@ -24,14 +24,21 @@
  *
  * ## Privacy
  *
- * Keys are SHA-256 digests of `<bucket>:<identifier>` — the table never
- * holds a raw IP address or email.
+ * Keys are keyed hashes of `<bucket>:<identifier>` — the table never
+ * holds a raw IP address or email. The hash is `hashIp` from
+ * `$lib/server/forms` (HMAC-SHA256 under an HKDF key derived from
+ * BETTER_AUTH_SECRET), the same scheme as the other public-endpoint
+ * limiters: a plain SHA-256 of an IPv4 address can be reversed by trying
+ * all 2^32 addresses, so a leaked table of unkeyed digests would be a
+ * table of IPs. Without a secret it falls back to plain SHA-256, as
+ * `hashIp` does, so a misconfigured install still limits.
  *
  * ## Failure mode
  *
  * Fail OPEN: a database error must never block a customer from paying.
  * Deployments can switch the limiter off with SHOP_RATE_LIMITS=off.
  */
+import { hashIp } from "$lib/server/forms";
 
 /** One limiter rule: at most `limit` hits per `windowMs`. */
 export type RateLimitRule = { bucket: string; limit: number; windowMs: number };
@@ -76,6 +83,20 @@ export interface RateLimitD1 {
   };
 }
 
+/**
+ * Where counters live and what keys their hashes: the D1 binding plus
+ * `env.BETTER_AUTH_SECRET`. Build it with {@link rateLimitStore}.
+ */
+export type RateLimitStore = { db: RateLimitD1; secret?: string };
+
+/** The limiter store for this request's env. */
+export function rateLimitStore(env: {
+  DB: unknown;
+  BETTER_AUTH_SECRET?: string;
+}): RateLimitStore {
+  return { db: env.DB as RateLimitD1, secret: env.BETTER_AUTH_SECRET };
+}
+
 /** Env knob: SHOP_RATE_LIMITS=off disables every shop limiter. */
 export function shopRateLimitsEnabled(env: {
   SHOP_RATE_LIMITS?: string;
@@ -92,22 +113,16 @@ export function clientIp(request: Request): string {
   );
 }
 
-async function sha256Hex(input: string): Promise<string> {
-  const digest = await crypto.subtle.digest(
-    "SHA-256",
-    new TextEncoder().encode(input),
-  );
-  return Array.from(new Uint8Array(digest))
-    .map((b) => b.toString(16).padStart(2, "0"))
-    .join("");
-}
-
-/** Stable, non-reversible key. Identifiers are trimmed and lowercased. */
+/**
+ * Stable, non-reversible key. Identifiers are trimmed and lowercased.
+ * `secret` keys the hash (see Privacy above); pass the store's secret.
+ */
 export async function rateLimitKey(
   bucket: string,
   identifier: string,
+  secret?: string,
 ): Promise<string> {
-  return `${bucket}:${await sha256Hex(`${bucket}:${identifier.trim().toLowerCase()}`)}`;
+  return `${bucket}:${await hashIp(`${bucket}:${identifier.trim().toLowerCase()}`, secret)}`;
 }
 
 function changes(meta: unknown): number {
@@ -120,13 +135,13 @@ function changes(meta: unknown): number {
  * over the limit (the hit is not recorded then). Fails open.
  */
 export async function hitRateLimit(
-  db: RateLimitD1,
+  { db, secret }: RateLimitStore,
   rule: RateLimitRule,
   identifier: string,
   now: number = Date.now(),
 ): Promise<boolean> {
   try {
-    const key = await rateLimitKey(rule.bucket, identifier);
+    const key = await rateLimitKey(rule.bucket, identifier, secret);
     const cutoff = now - rule.windowMs;
     const result = await db
       .prepare(
@@ -159,13 +174,13 @@ export async function hitRateLimit(
  * open.
  */
 export async function isRateLimited(
-  db: RateLimitD1,
+  { db, secret }: RateLimitStore,
   rule: RateLimitRule,
   identifier: string,
   now: number = Date.now(),
 ): Promise<boolean> {
   try {
-    const key = await rateLimitKey(rule.bucket, identifier);
+    const key = await rateLimitKey(rule.bucket, identifier, secret);
     const row = await db
       .prepare(
         `SELECT count FROM shop_rate_limits
@@ -193,15 +208,15 @@ export async function pruneRateLimits(
 }
 
 /** What callers pass into canViewOrder to throttle email proofs. */
-export type OrderEmailThrottle = { db: RateLimitD1; ip: string };
+export type OrderEmailThrottle = { store: RateLimitStore; ip: string };
 
 /** The email-proof throttle for this request, or undefined when disabled. */
 export function orderEmailThrottle(
-  env: { DB: unknown; SHOP_RATE_LIMITS?: string },
+  env: { DB: unknown; BETTER_AUTH_SECRET?: string; SHOP_RATE_LIMITS?: string },
   request: Request,
 ): OrderEmailThrottle | undefined {
   if (!shopRateLimitsEnabled(env)) return undefined;
-  return { db: env.DB as RateLimitD1, ip: clientIp(request) };
+  return { store: rateLimitStore(env), ip: clientIp(request) };
 }
 
 /** JSON body for a 429 from a shop endpoint. */

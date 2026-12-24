@@ -27,6 +27,7 @@ import {
   clientIp,
   hitRateLimit,
   shopRateLimitsEnabled,
+  rateLimitStore,
 } from "$lib/server/shop/rate-limit";
 import type { RequestHandler } from "./$types";
 
@@ -59,14 +60,14 @@ export const POST: RequestHandler = async ({
 
   if (shopRateLimitsEnabled(env)) {
     const ipOk = await hitRateLimit(
-      env.DB,
+      rateLimitStore(env),
       SHOP_RATE_LIMITS.backInStockIp,
       clientIp(request),
     );
     const emailOk =
       ipOk &&
       (await hitRateLimit(
-        env.DB,
+        rateLimitStore(env),
         SHOP_RATE_LIMITS.backInStockEmail,
         body.email,
       ));

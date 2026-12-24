@@ -6,9 +6,9 @@
 	import * as m from '$lib/paraglide/messages';
 	import { localePath, toLocale } from '$lib/i18n';
 	import { formatSatang, type Satang } from '$plugins/shop/money';
-	import type { PageData } from './$types';
+	import type { ActionData, PageData } from './$types';
 
-	let { data }: { data: PageData } = $props();
+	let { data, form }: { data: PageData; form: ActionData } = $props();
 
 	// This page lives under /[locale]/ (#141): at the old unprefixed URL,
 	// Paraglide's `url` strategy resolved every client render to the base
@@ -83,6 +83,27 @@
 		<ShoppingCart class="h-6 w-6 text-muted-foreground" />
 		<h1 class="text-2xl font-semibold">{m.shop_cart_title()}</h1>
 	</header>
+
+	<!--
+		Recovery-email link. The GET only offers the restore; the button posts
+		it, so a mail scanner prefetching the link cannot use up the
+		single-use token before the customer clicks.
+	-->
+	{#if form?.restoreInvalid || (data.restoreOffer && 'invalid' in data.restoreOffer)}
+		<p class="mb-4 rounded-md border border-border bg-muted p-3 text-sm" role="status">
+			{m.shop_cart_restore_invalid()}
+		</p>
+	{:else if data.restoreOffer && 'token' in data.restoreOffer}
+		<form
+			method="POST"
+			action="?/restore"
+			class="mb-4 flex flex-wrap items-center gap-3 rounded-md border border-border bg-muted p-3 text-sm"
+		>
+			<input type="hidden" name="token" value={data.restoreOffer.token} />
+			<p class="flex-1">{m.shop_cart_restore_prompt()}</p>
+			<Button type="submit" size="sm">{m.shop_cart_restore_button()}</Button>
+		</form>
+	{/if}
 
 	{#if data.items.length === 0}
 		<div class="rounded-lg border border-dashed border-border p-12 text-center">
