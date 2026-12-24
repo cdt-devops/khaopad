@@ -248,16 +248,23 @@
       "breakpoints": true
     },
     {
-      "idx": 40,
+      "idx": 38,
       "version": "6",
       "when": 1786291200000,
+      "tag": "0038_shop_order_cart_discount_link",
+      "breakpoints": true
+    },
+    {
+      "idx": 40,
+      "version": "6",
+      "when": 1786291260000,
       "tag": "0040_fk_indexes",
       "breakpoints": true
     },
     {
       "idx": 41,
       "version": "6",
-      "when": 1786291260000,
+      "when": 1786291320000,
       "tag": "0041_articles_fts_trigram",
       "breakpoints": true
     }

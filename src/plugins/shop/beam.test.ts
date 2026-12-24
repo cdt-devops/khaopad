@@ -410,6 +410,14 @@ describe("Beam refunds (refunds-api)", () => {
     expect(body).not.toHaveProperty("currency");
   });
 
+  it("forwards the refund's idempotency key so a resubmission cannot refund twice", async () => {
+    const spy = mockFetch({ refundId: "rf_1" });
+    await provider.refund({ ...REFUND, idempotencyKey: "nonce-1" });
+    const headers = spy.mock.calls[0][1].headers as Record<string, string>;
+    expect(headers["x-beam-idempotency-key"]).toBe("refund:nonce-1");
+    expect(headers["idempotency-key"]).toBe("refund:nonce-1");
+  });
+
   it("ALWAYS sends an explicit amount — omitted/0 means 'max refundable' on Beam", async () => {
     // A dropped amount silently becomes a FULL refund on Beam's side.
     const spy = mockFetch({ refundId: "rf_1" });

@@ -16,10 +16,15 @@
  * checked against Beam directly and settled if paid — the safety net for
  * a payment whose webhook never arrived while nobody kept a page open.
  *
- * Returns: { reconciled, releasedReservations, abandonedCarts, ms }
+ * Returns: { reconciled, releasedReservations, abandonedCarts,
+ *            expiredOrders, recoveryEmailsSent, ms }
  */
 import { error, json } from "@sveltejs/kit";
 import { CartService } from "$plugins/shop/cart-service";
+import {
+  OrderService,
+  pendingOrderExpiryMs,
+} from "$plugins/shop/order-service";
 import { reconcilePendingBeamOrders } from "$plugins/shop/beam-reconcile.server";
 import type { SettleContext } from "$plugins/shop/beam-settle.server";
 import type { RequestHandler } from "./$types";
@@ -42,6 +47,21 @@ async function runSweep(ctx: SettleContext) {
   }
   const releasedReservations = await svc.sweepExpiredReservations(now);
   const abandonedCarts = await svc.sweepAbandonedCarts(now);
+  // Unpaid orders with no activity past the expiry window are cancelled
+  // (SHOP_PENDING_ORDER_EXPIRY_HOURS, default 48; "0" disables). Runs
+  // after reconcile, so an order Beam reports paid is settled first.
+  let expiredOrders = 0;
+  try {
+    expiredOrders = await new OrderService(env.DB).expireStalePendingOrders(
+      now,
+      { windowMs: pendingOrderExpiryMs(env.SHOP_PENDING_ORDER_EXPIRY_HOURS) },
+    );
+  } catch (err) {
+    console.warn(
+      "[shop.cron] pending-order expiry failed:",
+      err instanceof Error ? err.message : err,
+    );
+  }
 
   // v3.5 recovery emails. Fire-and-forget per cart — one Resend
   // request per eligible cart, mark sent so the next tick skips.
@@ -83,6 +103,7 @@ async function runSweep(ctx: SettleContext) {
     reconciled,
     releasedReservations,
     abandonedCarts,
+    expiredOrders,
     recoveryEmailsSent,
     ms,
   };

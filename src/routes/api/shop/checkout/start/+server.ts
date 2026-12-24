@@ -19,6 +19,14 @@
  *   shippingMethod?: string,
  * }
  * Returns: { orderId, orderNumber, reservations, expiresAt }
+ *
+ * Refusals the storefront handles specially:
+ *   - 409 PRICE_CHANGED — a line's price moved since it was added; the
+ *     cart now carries the current prices. Reload and confirm.
+ *   - 409 CART_LOCKED — another checkout for this cart is in flight.
+ *   - 409 DISCOUNT_UNAVAILABLE — the code's last use went to another
+ *     checkout; resubmitting proceeds without it.
+ *   - 400 SHIPPING_ADDRESS_REQUIRED — the cart holds goods that ship.
  */
 import { background } from "$lib/server/background";
 import { error, json } from "@sveltejs/kit";
@@ -27,7 +35,11 @@ import {
   CartError,
   RESERVATION_TTL_MS,
 } from "$plugins/shop/cart-service";
-import { OrderService } from "$plugins/shop/order-service";
+import {
+  DiscountUnavailableError,
+  OrderService,
+  pendingOrderExpiryMs,
+} from "$plugins/shop/order-service";
 import { ensureCartSession } from "$plugins/shop/cart-cookie";
 import { ShopValidationError } from "$plugins/shop/service";
 import { quoteShipping } from "$plugins/shop/shipping";
@@ -68,6 +80,11 @@ async function opportunisticSweep(
     await env.CONTENT_CACHE.put(LAST_SWEEP_KEY, new Date().toISOString());
     await cartSvc.sweepExpiredReservations();
     await cartSvc.sweepAbandonedCarts();
+    // Unpaid orders past the expiry window are cancelled (releasing any
+    // reserved discount use). Same throttle, same never-fail contract.
+    await new OrderService(env.DB).expireStalePendingOrders(new Date(), {
+      windowMs: pendingOrderExpiryMs(env.SHOP_PENDING_ORDER_EXPIRY_HOURS),
+    });
   } catch (err) {
     // eslint-disable-next-line no-console
     console.warn(
@@ -107,7 +124,11 @@ export const POST: RequestHandler = async ({
      */
     attributedArticleSlug?: string;
   } | null;
-  const email = String(body?.email ?? "").trim();
+  // Stored lowercased: every access path compares case-insensitively,
+  // and the order lookup form must match whatever casing was typed.
+  const email = String(body?.email ?? "")
+    .trim()
+    .toLowerCase();
   if (!email || !email.includes("@")) {
     return json(
       { ok: false, code: "INVALID_EMAIL", message: "Valid email required" },
@@ -121,7 +142,7 @@ export const POST: RequestHandler = async ({
     await opportunisticSweep(env, cartSvc);
     const cart = await cartSvc.ensureCart({
       sessionId,
-      userId: locals.user?.id,
+      userId: locals.user?.id ?? null,
     });
 
     // #217: an empty cart is refused before anything is priced. A retry
@@ -134,6 +155,12 @@ export const POST: RequestHandler = async ({
         { status: 400 },
       );
     }
+
+    // Every line must still be for sale, at the price the customer is
+    // about to pay. Stale snapshots are refreshed and the request is
+    // refused with PRICE_CHANGED so the storefront can show the new
+    // total before the customer commits (CartError → 400 below).
+    await cartSvc.assertReadyForCheckout(cart.id);
 
     // #155: validate address blobs BEFORE any state changes. Absent
     // addresses stay allowed (digital goods); present-but-invalid is
@@ -177,6 +204,25 @@ export const POST: RequestHandler = async ({
     // against the fallback ("*") zone, matching the engine's zone
     // semantics.
     const shippingContext = await cartSvc.getCartShippingContext(cart.id);
+    // Physical goods need somewhere to go — and a shipping charge. A cart
+    // with any requiresShipping line is refused without an address
+    // (otherwise "no address" meant "no shipping fee"). Deployments whose
+    // physical goods never ship (pickup-only) opt out with
+    // SHOP_SHIPPING_ADDRESS_OPTIONAL=true.
+    if (
+      shippingContext.needsShipping &&
+      !shippingAddress &&
+      env.SHOP_SHIPPING_ADDRESS_OPTIONAL !== "true"
+    ) {
+      return json(
+        {
+          ok: false,
+          code: "SHIPPING_ADDRESS_REQUIRED",
+          message: "Enter a shipping address to continue",
+        },
+        { status: 400 },
+      );
+    }
     const requestedMethod =
       typeof body?.shippingMethod === "string" && body.shippingMethod !== ""
         ? body.shippingMethod
@@ -299,6 +345,8 @@ export const POST: RequestHandler = async ({
       tax: taxRate,
     });
 
+    // Claims the cart atomically (a concurrent start on the same cart
+    // gets CART_LOCKED) and reserves every line.
     const { reservations } = await cartSvc.startCheckout({
       cartId: cart.id,
       email,
@@ -314,49 +362,63 @@ export const POST: RequestHandler = async ({
     // order lines internally via the same pure allocateDiscount() the
     // totals engine uses (Σ line allocations === goods discount
     // exactly), persisting shop_order_items.discount_allocated_satang.
-    const { orderId, orderNumber } = await orderSvc.createFromCart({
-      cartId: cart.id,
-      email,
-      providerName: "beam", // v3.2 default; #61 will let customer pick
-      shippingAddress,
-      billingAddress,
-      shippingSatang,
-      taxSatang: totals.taxSatang,
-      // D5 (0028): persist the inclusive-mode VAT breakout + the tax
-      // mode snapshot so the finance report can label VAT per order.
-      taxIncludedSatang: totals.taxIncludedSatang,
-      taxMode: taxRate.pricesIncludeTax ? "inclusive" : "exclusive",
-      discountSatang: totals.discountSatang,
-      discountIsFreeShipping,
-      discountCodeSnapshot,
-    });
+    //
+    // 0038: it also reserves the discount use atomically against the
+    // code's caps (DiscountUnavailableError when a concurrent checkout
+    // took the last one), records the cart and discount on the order,
+    // and takes the customer from THIS request — not from the cart,
+    // which may be bound to whoever used the browser before.
+    let created: { orderId: string; orderNumber: string };
+    try {
+      created = await orderSvc.createFromCart({
+        cartId: cart.id,
+        email,
+        userId: locals.user?.id ?? null,
+        providerName: "beam", // v3.2 default; #61 will let customer pick
+        shippingAddress,
+        billingAddress,
+        shippingSatang,
+        taxSatang: totals.taxSatang,
+        // D5 (0028): persist the inclusive-mode VAT breakout + the tax
+        // mode snapshot so the finance report can label VAT per order.
+        taxIncludedSatang: totals.taxIncludedSatang,
+        taxMode: taxRate.pricesIncludeTax ? "inclusive" : "exclusive",
+        discountSatang: totals.discountSatang,
+        discountIsFreeShipping,
+        discountCodeSnapshot,
+        discountId,
+      });
+    } catch (err) {
+      // No order was written: give the stock back and reopen the cart
+      // so the customer can simply submit again. Not for CART_LOCKED —
+      // that means this cart already HAS an order, which owns the cart.
+      if (!(err instanceof CartError && err.reason === "CART_LOCKED")) {
+        await cartSvc.abortCheckout(cart.id).catch((abortErr: unknown) => {
+          console.warn(
+            "[shop.checkout] abortCheckout failed:",
+            abortErr instanceof Error ? abortErr.message : abortErr,
+          );
+        });
+      }
+      if (err instanceof DiscountUnavailableError) {
+        return json(
+          {
+            ok: false,
+            code: "DISCOUNT_UNAVAILABLE",
+            message:
+              "Your discount code was just used up — place the order again to continue without it",
+          },
+          { status: 409 },
+        );
+      }
+      throw err;
+    }
+    const { orderId, orderNumber } = created;
     // 0035: tie the holds just taken to this order (see markPaid).
     await cartSvc.linkHoldsToOrder(
       reservations.map((r) => r.cartItemId),
       orderId,
     );
-
-    // Stash the discount id on the cart's discountCode column too so
-    // the webhook can record the redemption. Format:
-    //   `<discountId>:<code>` when a discount is applied
-    //   `attribution:<articleId>` for v3.4 attribution
-    // The webhook parses both prefixes. D3: automatic discounts take
-    // the same path — their `code` is the AUTO-* sentinel, so the
-    // webhook records the redemption against the discount id with no
-    // customer-typed code involved (caps stay enforceable).
-    if (discountId && discountCodeSnapshot) {
-      const { drizzle } = await import("drizzle-orm/d1");
-      const { eq } = await import("drizzle-orm");
-      const { shopCarts } = await import("$plugins/shop/schema-cart");
-      try {
-        await drizzle(env.DB)
-          .update(shopCarts)
-          .set({ discountCode: `${discountId}:${discountCodeSnapshot}` })
-          .where(eq(shopCarts.id, cart.id));
-      } catch {
-        /* redemption tracking can miss — better than blocking checkout */
-      }
-    }
 
     // Track begin_checkout. Uses reservations for item count/subtotal
     // since we don't want to re-hydrate the cart just for analytics.
@@ -453,7 +515,14 @@ export const POST: RequestHandler = async ({
           message: err.message,
           cartItemId: err.cartItemId,
         },
-        { status: 400 },
+        // PRICE_CHANGED / CART_LOCKED are conflicts the customer resolves
+        // by reviewing and resubmitting; everything else is a 400.
+        {
+          status:
+            err.reason === "PRICE_CHANGED" || err.reason === "CART_LOCKED"
+              ? 409
+              : 400,
+        },
       );
     }
     if (err instanceof ShopValidationError) {

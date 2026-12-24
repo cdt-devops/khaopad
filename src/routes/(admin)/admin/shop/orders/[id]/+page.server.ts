@@ -297,6 +297,18 @@ export const actions: Actions = {
       });
     }
 
+    // Idempotency BEFORE the provider is called: a resubmitted form (a
+    // double click, back + resubmit, a retry after a slow response)
+    // carries the same key. Checking only after the provider call meant
+    // the customer was refunded twice while the ledger booked once.
+    const prior = await svc.findRefundByIdempotencyKey(idempotencyKey);
+    if (prior) {
+      return {
+        success: true,
+        message: `Refund already recorded (${prior.amountSatang / 100}฿)`,
+      };
+    }
+
     // Remaining refundable derives from the adjustments LEDGER in the
     // service (#110) — the guard is domain-owned now; this pre-check
     // exists only to fail fast before calling the provider.
@@ -346,11 +358,14 @@ export const actions: Actions = {
         error: `Payment provider '${provider.name}' does not support partial refunds — refund the full remaining ${refundable / 100}฿ or handle the partial amount in the provider's dashboard`,
       });
     }
+    // The provider dedupes on the same key, which also covers two
+    // submissions racing past the ledger pre-check above.
     const refundResult = await provider.refund({
       providerChargeId: order.providerChargeId,
       amount,
       currency: "THB",
       reason,
+      idempotencyKey,
     });
     if (!refundResult.ok) {
       return fail(502, {

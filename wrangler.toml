@@ -212,7 +212,8 @@ simple = { limit = 5, period = 10 }
 # reliable schedule instead of piggybacking on checkout traffic.
 #
 # The endpoint /api/shop/cron/sweep runs `sweepExpiredReservations`
-# (15-min TTL) + `sweepAbandonedCarts` (30-day TTL). It is a plain HTTP
+# (15-min TTL) + `sweepAbandonedCarts` (30-day TTL) +
+# `expireStalePendingOrders` (see below). It is a plain HTTP
 # endpoint guarded by CRON_SECRET, so it needs an EXTERNAL caller: a
 # Cloudflare [triggers] block alone does nothing, because this Worker
 # (built by adapter-cloudflare) has no `scheduled` handler. Any scheduler
@@ -229,6 +230,21 @@ simple = { limit = 5, period = 10 }
 #   openssl rand -hex 32 | npx wrangler secret put CRON_SECRET --env production
 #
 # For local `wrangler dev`, add CRON_SECRET to .dev.vars (gitignored).
+#
+# Shop checkout options (all optional, set in [vars]):
+#
+#   SHOP_PENDING_ORDER_EXPIRY_HOURS = "48"
+#     An unpaid order with no activity (creation, or the last charge
+#     minted by /api/shop/checkout/pay) for this many hours is cancelled:
+#     its stock hold and any reserved discount use are released. Keep it
+#     above 24 when Stripe is enabled (a Checkout Session stays payable
+#     for 24 hours). "0" disables expiry. Default 48.
+#
+#   SHOP_SHIPPING_ADDRESS_OPTIONAL = "true"
+#     By default a cart holding any `requires_shipping` variant cannot
+#     check out without a shipping address (and a method, when shipping
+#     zones are configured). Set this for stores whose physical goods
+#     are collected in person.
 
 # ──────────────────────────────────────
 # Anonymous install telemetry (#199) — OFF unless you opt in
