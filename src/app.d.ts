@@ -32,6 +32,13 @@ declare global {
       user: import("$lib/server/auth/types").AuthUser | null;
       /** Auth session (null if not logged in) */
       session: import("$lib/server/auth/types").AuthSession | null;
+      /**
+       * Extra CSP sources this response needs (e.g. the Cloudflare Web
+       * Analytics beacon when a token is configured). Set by a load
+       * function; merged into SvelteKit's policy by the security
+       * headers hook. See $lib/server/http/csp.ts.
+       */
+      cspAdditions?: import("$lib/server/http/csp").CspAdditions;
     }
 
     interface Platform {
@@ -58,6 +65,12 @@ declare global {
          */
         AUTH_RATE_LIMITER?: import("$lib/server/auth/rate-limit-guard").RateLimitBinding;
         /**
+         * Optional per-IP limiter for the public analytics beacon
+         * (POST /api/analytics/track). Absent = no beacon rate limit;
+         * the body cap and event whitelist still apply.
+         */
+        ANALYTICS_RATE_LIMITER?: import("$lib/server/auth/rate-limit-guard").RateLimitBinding;
+        /**
          * Optional. Absolute base URL of an R2 bucket custom domain
          * (e.g. https://cdn.example.com). When set, media URLs resolve to
          * `${MEDIA_PUBLIC_BASE_URL}/${r2Key}` and `/api/media/<id>` 302s there.
@@ -79,9 +92,10 @@ declare global {
         BEAM_WEBHOOK_SECRET?: string;
         BEAM_BASE_URL?: string;
         /**
-         * Shared secret for /api/shop/cron/sweep. Set in wrangler.toml
-         * [vars] as a random 64-char string; used by Cloudflare Cron
-         * Triggers as `?token=<CRON_SECRET>`. Absent = cron endpoint 401s.
+         * Shared secret for /api/shop/cron/sweep and /api/telemetry/cron.
+         * A secret (`wrangler secret put CRON_SECRET --env <env>`, or
+         * .dev.vars locally), never a wrangler.toml [vars] entry. Callers
+         * send it as the `X-Cron-Secret` header. Absent = endpoints 401.
          */
         CRON_SECRET?: string;
         /**
@@ -92,6 +106,34 @@ declare global {
          */
         RESEND_API_KEY?: string;
         RESEND_FROM?: string;
+        /**
+         * Shop: "true" lets a cart of `requiresShipping` goods check out
+         * without a shipping address (pickup-only stores). Default: an
+         * address is required whenever a line ships.
+         */
+        SHOP_SHIPPING_ADDRESS_OPTIONAL?: string;
+        /**
+         * Shop: hours an unpaid order may sit with no activity (creation
+         * or the last charge) before the sweep cancels it, releasing its
+         * stock hold and reserved discount use. Default 48; "0" disables.
+         */
+        SHOP_PENDING_ORDER_EXPIRY_HOURS?: string;
+        /**
+         * "off" disables the D1 rate limiter on the public shop endpoints
+         * (order lookup / email proofs, discount codes, checkout start and
+         * pay, back-in-stock). On by default.
+         */
+        SHOP_RATE_LIMITS?: string;
+        /**
+         * "off" makes back-in-stock signups single opt-in (no
+         * confirmation mail). Double opt-in by default.
+         */
+        SHOP_BIS_DOUBLE_OPT_IN?: string;
+        /**
+         * "on" enables abandoned-checkout recovery emails from the cron
+         * sweep. Off by default.
+         */
+        SHOP_ABANDONED_CART_EMAILS?: string;
         // ─── @khaopad/plugin-careers (optional) ────────────
         /**
          * Public ATS job feed URL (Tonbab People shape). Absent =
@@ -100,6 +142,16 @@ declare global {
          * feature does not exist. See src/plugins/careers/README.md.
          */
         CAREERS_FEED_URL?: string;
+        // ─── Cloudflare Turnstile (optional) ───────────────
+        /**
+         * When TURNSTILE_SECRET_KEY is set, POST /api/forms/[key]
+         * requires a valid `cf-turnstile-response` token (verified with
+         * Cloudflare's siteverify API). TURNSTILE_SITE_KEY, when set,
+         * adds the widget's origins to the CSP of every page. See
+         * docs/security.md.
+         */
+        TURNSTILE_SECRET_KEY?: string;
+        TURNSTILE_SITE_KEY?: string;
       };
     }
   }

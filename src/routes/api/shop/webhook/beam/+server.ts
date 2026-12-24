@@ -35,6 +35,7 @@
  * admin-initiated refund (already recorded under the form nonce) is
  * not double-counted when Beam echoes it back.
  */
+import { background } from "$lib/server/background";
 import { json } from "@sveltejs/kit";
 import { resolveProviderForRequest } from "$plugins/shop/beam-config.server";
 import { OrderService } from "$plugins/shop/order-service";
@@ -148,7 +149,7 @@ export const POST: RequestHandler = async ({
   // delay Beam's 200.
   const orderSvc = new OrderService(env.DB, {
     emitEvent: (event, payload) =>
-      void dispatchEvent(locals.content, { event, payload }),
+      background(platform, dispatchEvent(locals.content, { event, payload })),
   });
 
   // Refund lifecycle events — branched BEFORE the charge-status
@@ -310,7 +311,7 @@ export const POST: RequestHandler = async ({
         return json({ ok: true, orderStatus: order.status, settled: false });
       }
       await settleBeamPayment(
-        { env, content: locals.content, url, request },
+        { env, content: locals.content, url, request, platform },
         order,
         verified.providerChargeId,
       );

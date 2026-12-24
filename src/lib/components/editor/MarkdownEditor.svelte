@@ -1,6 +1,6 @@
 <script lang="ts">
 	import * as m from '$lib/paraglide/messages';
-	import { marked } from 'marked';
+	import { renderMarkdown } from '$lib/markdown';
 	import MediaPicker from './MediaPicker.svelte';
 	import type { MediaRecord } from '$lib/server/media/types';
 
@@ -37,11 +37,12 @@
 	let textarea = $state<HTMLTextAreaElement | null>(null);
 
 	// ─── Preview ─────────────────────────────────────────
-	// marked is safe to call on trusted author input. We run it client-side
-	// so the preview pane stays in sync with every keystroke — no network.
+	// Same sanitising renderer as the public site, so the preview shows
+	// what will be published and another author's raw HTML cannot run in
+	// the admin. Client-side, so it tracks every keystroke — no network.
 	const rendered = $derived.by(() => {
 		try {
-			return marked.parse(value ?? '', { async: false }) as string;
+			return renderMarkdown(value ?? '');
 		} catch {
 			return '';
 		}
@@ -393,7 +394,7 @@
 						{m.cms_editor_preview_empty()}
 					</p>
 				{:else}
-					<!-- eslint-disable-next-line svelte/no-at-html-tags -->
+					<!-- eslint-disable-next-line svelte/no-at-html-tags -- sanitised by renderMarkdown -->
 					{@html rendered}
 				{/if}
 			</div>

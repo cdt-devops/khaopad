@@ -6,11 +6,12 @@
  * Every side effect is gated on markPaid's CAS winner (`justPaid`) or is
  * idempotent on its own, so the two paths racing — webhook and poller
  * landing in the same second — still send one receipt, one operator
- * notification, and record one redemption.
+ * notification, and record one redemption (markPaid finalises it).
  *
  * Extracted verbatim from the webhook route's `case "succeeded"` block
  * (v4.6.0); the comments below are the originals.
  */
+import { background, type BackgroundPlatform } from "$lib/server/background";
 import { drizzle } from "drizzle-orm/d1";
 import { and, eq, desc } from "drizzle-orm";
 import { OrderService } from "./order-service";
@@ -28,6 +29,12 @@ export type SettleContext = {
   content: ContentProvider;
   url: URL;
   request: Request;
+  /**
+   * The request's platform, so webhook dispatch and analytics run under
+   * `waitUntil` instead of being cancelled with the response. Optional:
+   * a caller without one still settles, the events are just best-effort.
+   */
+  platform?: BackgroundPlatform;
 };
 
 /**
@@ -58,14 +65,14 @@ export function checkSettlement(
 }
 
 export async function settleBeamPayment(
-  { env, content, url, request }: SettleContext,
+  { env, content, url, request, platform }: SettleContext,
   order: ShopOrderRow,
   providerChargeId: string,
 ) {
   const db = drizzle(env.DB);
   const orderSvc = new OrderService(env.DB, {
     emitEvent: (event, payload) =>
-      void dispatchEvent(content, { event, payload }),
+      background(platform, dispatchEvent(content, { event, payload })),
   });
   const paid = await orderSvc.markPaid({
     orderId: order.id,
@@ -100,23 +107,29 @@ export async function settleBeamPayment(
   // RETRIES land here too, and each one used to re-send the
   // customer their receipt.
   if (paid.justPaid) {
-    sendOrderReceipt(env, paid).catch(() => {
-      /* email module already logs failures */
-    });
+    background(
+      platform,
+      sendOrderReceipt(env, paid).catch(() => {
+        /* email module already logs failures */
+      }),
+    );
   }
   // C4: operator notification (email + LINE Notify) — winner-only
   // via markPaid's CAS flag, so Beam retries never re-notify. Both
   // channels are best-effort and must never fail the webhook; the
   // settings read is wrapped for the same reason.
   if (paid.justPaid) {
-    void (async () => {
-      const settings = await content.getSettings().catch(() => null);
-      await notifyNewOrder(env, paid, {
-        notifyEmail: settings?.shopNotifyEmail ?? null,
-      });
-    })().catch(() => {
-      /* notify module already logs failures */
-    });
+    background(
+      platform,
+      (async () => {
+        const settings = await content.getSettings().catch(() => null);
+        await notifyNewOrder(env, paid, {
+          notifyEmail: settings?.shopNotifyEmail ?? null,
+        });
+      })().catch(() => {
+        /* notify module already logs failures */
+      }),
+    );
   }
   // Fire analytics purchase event. Look up the cart that was
   // ordered to reuse the visitor's session id — otherwise the
@@ -126,6 +139,10 @@ export async function settleBeamPayment(
   // repurposes as `attribution:<articleId>` for article →
   // purchase attribution tracking. Real discountCode ships in
   // v3.5 with its own table.
+  //
+  // 0038: the order names its own cart. Only orders from before that
+  // link existed fall back to "newest ordered cart with this email" —
+  // which could read ANOTHER order's cart.
   const cartRow = await db
     .select({
       sessionId: shopCarts.sessionId,
@@ -133,7 +150,9 @@ export async function settleBeamPayment(
     })
     .from(shopCarts)
     .where(
-      and(eq(shopCarts.email, paid.email), eq(shopCarts.status, "ordered")),
+      paid.cartId
+        ? eq(shopCarts.id, paid.cartId)
+        : and(eq(shopCarts.email, paid.email), eq(shopCarts.status, "ordered")),
     )
     .orderBy(desc(shopCarts.updatedAt))
     .limit(1)
@@ -150,9 +169,11 @@ export async function settleBeamPayment(
       discountRedemption = { discountId: id, code: rest.join(":") };
     }
   }
-  // v3.5 record discount redemption on payment success. Idempotent
-  // via composite PK — webhook retries insert nothing new.
-  if (discountRedemption && paid.discountSatang > 0) {
+  // Pre-0038 orders only: the redemption was recorded from the cart's
+  // `<discountId>:<code>` stash. Orders with a discount_id have it
+  // finalised by markPaid itself, for every provider. Idempotent via the
+  // composite PK — webhook retries insert nothing new.
+  if (discountRedemption && !paid.discountId && paid.discountSatang > 0) {
     try {
       const { recordRedemption } = await import("./discount-service");
       await recordRedemption(env.DB, {

@@ -7,7 +7,11 @@
 
 /** Keep in sync with MAX_UPLOAD_BYTES in /api/media (a test checks). */
 export const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
-/** Keep in sync with ALLOWED_PREFIXES in /api/media (a test checks). */
+/**
+ * Coarse pre-filter. The server sniffs the bytes and checks them against
+ * ALLOWED_UPLOAD_TYPES ($lib/server/media/content-type); every type in
+ * that list must start with one of these prefixes (a test checks).
+ */
 export const ALLOWED_UPLOAD_PREFIXES = [
   "image/",
   "video/",

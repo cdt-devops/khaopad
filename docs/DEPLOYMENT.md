@@ -10,7 +10,7 @@ Config lives in four different places depending on what it is. Know which goes w
 | ---------------------- | --------------------------------------- | ----------- | ----------------------------------------------- |
 | Bindings               | `wrangler.toml` `[[d1_databases]]` etc. | Per project | `DB`, `MEDIA_BUCKET`, `CONTENT_CACHE`           |
 | Plain vars             | `wrangler.toml` `[vars]`                | Per project | `CONTENT_MODE`, locales, URLs                   |
-| Cloudflare secrets     | `wrangler secret put`                   | Per project | `BETTER_AUTH_SECRET`, `GITHUB_TOKEN`            |
+| Cloudflare secrets     | `wrangler secret put`                   | Per project | `BETTER_AUTH_SECRET`, `CRON_SECRET`             |
 | GitHub Actions secrets | GitHub repo/org → Settings → Secrets    | CI only     | `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` |
 
 **Secrets are never committed.** They live either in Cloudflare's encrypted secret store (runtime) or in GitHub's (CI). Plain vars in `wrangler.toml [vars]` are considered public — treat them like anything else in the repo.
@@ -71,7 +71,9 @@ BETTER_AUTH_SECRET=dev-local-only-not-a-real-secret
 1. **gate** — install, Paraglide compile, `svelte-check`, `eslint`, `prettier`, `vite build`. If any fail, nothing deploys. Same checks as `ci.yml` so PRs and deploys never disagree.
 2. **resolve-env** — emits `environment` (`staging` / `production`) and `public_url` (from repo Variables) as step outputs.
 3. **deploy** — attaches to a GitHub Environment (same name), applies pending D1 migrations via `wrangler d1 migrations apply --env <target>`, then `wrangler deploy --env <target>`. Add required-reviewer protection on the `production` environment in repo Settings → Environments to gate prod behind an approval.
-4. **smoke-test** — curls the public URL up to 6× with 10s backoff. `2xx`, `3xx`, and `503` all count as "Worker responded" (503 = Khao Pad's config-guard page, which still means the Worker itself is live). `000`/`5xx-other` fails the run.
+4. **smoke-test** — curls the public URL up to 6× with 10s backoff. `2xx`, `3xx`, and `503` all count as "Worker responded" (503 = Khao Pad's config-guard page, which still means the Worker itself is live). `000`/`5xx-other` fails the run. It then checks out the repo and runs `scripts/head-guard.mjs` against the same URL; the job's result is the guard's exit code.
+
+**Hardening.** Both workflows set `permissions: contents: read` and pin every action to a full commit SHA (with the version in a comment; `.github/dependabot.yml` keeps them current). `CLOUDFLARE_API_TOKEN` is passed only to the wrangler steps of the deploy job, and that job installs with `pnpm install --ignore-scripts`, so no dependency lifecycle script runs in a job that later holds the token.
 
 ### Pre-reqs
 
@@ -114,9 +116,10 @@ Shown in the README but worth repeating:
 - [ ] Both subdomains point to the Worker in Cloudflare DNS
 - [ ] GitHub org/repo has `CLOUDFLARE_API_TOKEN` + `CLOUDFLARE_ACCOUNT_ID`
 - [ ] `pnpm build` passes locally
-- [ ] Migrations applied remote (CI will, or run `pnpm db:migrate:remote` manually)
+- [ ] Migrations applied remote (CI will, or run `pnpm db:migrate:remote:production` manually)
+- [ ] Every `[env.*]` block you deploy has its own `[[env.<name>.unsafe.bindings]]` entry for `AUTH_RATE_LIMITER` — `unsafe` bindings are not inherited from the top level. Check with `npx wrangler deploy --dry-run --env <name>` (look for `ratelimit: AUTH_RATE_LIMITER`)
 
-After first deploy: visit `cms.your-domain.com` → see the "No admin exists yet" banner → `/signup` → bootstrap the first super_admin.
+After first deploy: visit `https://your-domain.com/admin` → see the "No admin exists yet" banner → `/admin/signup` → bootstrap the first super_admin. Do this right away: until a super_admin exists, the bootstrap page is open to anyone. Everyone else joins through an invitation from `/admin/users`; there is no public sign-up.
 
 ## Media on a shared CDN bucket (optional)
 
@@ -146,14 +149,46 @@ wrangler r2 bucket create khaopad-media-staging
 wrangler kv namespace create khaopad-staging-cache
 
 # 2. Paste the returned IDs into the matching [env.staging.*] blocks
-# 3. Apply migrations once to seed the schema
-wrangler d1 migrations apply khaopad-db --remote --env staging
+# 3. Apply migrations once to seed the schema (= pnpm db:migrate:remote:staging)
+wrangler d1 migrations apply khaopad-db-staging --remote --env staging
 
 # 4. Push secrets for that env
 wrangler secret put BETTER_AUTH_SECRET --env staging
 ```
 
 Repeat with `--env production` for prod. The top-level config in `wrangler.toml` (with `LOCAL_DB_ID` / `LOCAL_KV_ID`) is only used by `pnpm dev` and `pnpm wrangler:dev` locally — CI always deploys through a named env.
+
+### Deploy and migration scripts
+
+Every remote script names its environment. A bare `wrangler deploy` or `wrangler d1 migrations apply <db> --remote` (no `--env`) targets the top-level, local-only config, so the unsuffixed scripts refuse to run and print the alternatives:
+
+| Script                                  | Runs                                                                     |
+| --------------------------------------- | ------------------------------------------------------------------------ |
+| `pnpm run deploy:staging`               | `pnpm build && wrangler deploy --env staging`                            |
+| `pnpm run deploy:production`            | `pnpm build && wrangler deploy --env production`                         |
+| `pnpm run db:migrate:remote:staging`    | `wrangler d1 migrations apply khaopad-db-staging --remote --env staging` |
+| `pnpm run db:migrate:remote:production` | `wrangler d1 migrations apply khaopad-db --remote --env production`      |
+| `pnpm run deploy`, `db:migrate:remote`  | refuse, and list the two above                                           |
+
+If you rename the databases in `wrangler.toml`, update the two migration scripts to match.
+
+### Seeding a remote database
+
+`pnpm db:seed` writes sample content to the **local** D1. Remote seeding is refused unless you pass both `--remote` and `--allow-remote` and name the database: `D1_DB_NAME=<db> pnpm db:seed -- --remote --allow-remote`. Use it for staging or demo databases only. The sample user is a passwordless `author`, never a `super_admin`, so `/admin/signup` stays open for the first real account. `pnpm db:seed:demo-user --remote` likewise refuses the README's published demo password; set `DEMO_PASSWORD` for a remote demo account.
+
+### Scheduled endpoints (`CRON_SECRET`)
+
+`/api/shop/cron/sweep` (reservation and abandoned-cart sweep, optional since checkout sweeps opportunistically) and `/api/telemetry/cron` (opt-in weekly ping) are HTTP endpoints guarded by `CRON_SECRET`. That value is a **secret**: set it with `openssl rand -hex 32 | wrangler secret put CRON_SECRET --env <env>` (or in `.dev.vars` locally), never in `[vars]`.
+
+The Worker built by adapter-cloudflare has no `scheduled` handler, so a `[triggers]` block in `wrangler.toml` does not call these endpoints. Use an external scheduler (a small separate Worker with a cron trigger, a GitHub Actions `schedule:` workflow, an uptime monitor) that sends the secret in the `X-Cron-Secret` header:
+
+```bash
+curl -fsS -X POST -H "X-Cron-Secret: $CRON_SECRET" https://example.com/api/shop/cron/sweep
+```
+
+### Security headers on static assets
+
+Files served straight from Workers Assets (`/_app/*`, `/favicon.png`, anything in `static/`) never reach the Worker, so `hooks.server.ts` cannot add headers to them. `static/_headers` sets `X-Content-Type-Options`, `X-Frame-Options` and `Referrer-Policy` on them; adapter-cloudflare copies it into the build output and appends its own `/_app/*` cache rules. HSTS is left to the zone setting (Cloudflare → SSL/TLS → Edge Certificates), which also covers Worker responses.
 
 ---
 

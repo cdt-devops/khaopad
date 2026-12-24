@@ -8,6 +8,13 @@
 import { fail, redirect } from "@sveltejs/kit";
 import { localePath, toLocale } from "$lib/i18n";
 import { OrderService } from "$plugins/shop/order-service";
+import {
+  SHOP_RATE_LIMITS,
+  clientIp,
+  hitRateLimit,
+  isRateLimited,
+  shopRateLimitsEnabled,
+} from "$lib/server/shop/rate-limit";
 import type { Actions } from "./$types";
 
 export const actions: Actions = {
@@ -23,9 +30,19 @@ export const actions: Actions = {
     if (!orderNumber || !email) {
       return fail(400, { errorCode: "required" as const });
     }
+    // Order numbers are sequential: failed lookups are counted per client
+    // IP, and past the limit the form refuses every lookup for a while —
+    // so (number, email) pairs cannot be walked.
+    const limitOn = shopRateLimitsEnabled(env);
+    const ip = clientIp(request);
+    const rule = SHOP_RATE_LIMITS.orderEmailFailures;
+    if (limitOn && (await isRateLimited(env.DB, rule, ip))) {
+      return fail(429, { errorCode: "rate_limited" as const });
+    }
     const svc = new OrderService(env.DB);
     const order = await svc.getOrderByNumber(orderNumber, email);
     if (!order) {
+      if (limitOn) await hitRateLimit(env.DB, rule, ip);
       return fail(404, { errorCode: "not_found" as const });
     }
     throw redirect(

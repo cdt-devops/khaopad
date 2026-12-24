@@ -79,3 +79,75 @@ export function serializeConsent(c: ConsentRecord): string {
 export function isUndecided(c: ConsentRecord): boolean {
   return !c.ts;
 }
+
+/**
+ * Read the consent record from a `document.cookie` string, in the
+ * browser.
+ *
+ * Cookieless public HTML is edge-cached by URL and served to every
+ * visitor, so the server never renders anyone's consent into it (that
+ * once served one visitor's "accept all" to the next: their banner
+ * vanished and consent-gated tags loaded without consent). The real
+ * decision is read here, after hydration.
+ *
+ * /api/consent writes the value through `cookies.set()`, which
+ * URI-encodes an already-encoded string, so the raw header form is
+ * double-encoded. Decode once here; `parseConsent` decodes the rest.
+ */
+export function readConsentCookie(
+  cookieHeader: string | null | undefined,
+): ConsentRecord {
+  if (!cookieHeader) return emptyConsent();
+  for (const part of cookieHeader.split(";")) {
+    const eq = part.indexOf("=");
+    if (eq < 0) continue;
+    if (part.slice(0, eq).trim() !== CONSENT_COOKIE) continue;
+    const raw = part.slice(eq + 1).trim();
+    try {
+      return parseConsent(decodeURIComponent(raw));
+    } catch {
+      return parseConsent(raw);
+    }
+  }
+  return emptyConsent();
+}
+
+/** Minimal slice of `Document` the beacon loader needs (testable in node). */
+export interface BeaconDocument {
+  getElementById(id: string): unknown;
+  createElement(tag: "script"): {
+    id: string;
+    defer: boolean;
+    src: string;
+    setAttribute(name: string, value: string): void;
+  };
+  head: { appendChild(node: unknown): unknown };
+}
+
+export const CF_BEACON_ID = "cf-web-analytics-beacon";
+export const CF_BEACON_SRC =
+  "https://static.cloudflareinsights.com/beacon.min.js";
+
+/**
+ * Add the Cloudflare Web Analytics beacon, in the browser, only when a
+ * token is configured AND the visitor's own cookie grants analytics.
+ * Idempotent; returns true when it added the script.
+ *
+ * The CSP allows the beacon's origins only when a token is set (see
+ * `$lib/server/http/csp.ts`), so no nonce is needed.
+ */
+export function loadAnalyticsBeacon(
+  doc: BeaconDocument,
+  token: string | null | undefined,
+  consent: Pick<ConsentRecord, "analytics">,
+): boolean {
+  if (!token || !consent.analytics) return false;
+  if (doc.getElementById(CF_BEACON_ID)) return false;
+  const script = doc.createElement("script");
+  script.id = CF_BEACON_ID;
+  script.defer = true;
+  script.src = CF_BEACON_SRC;
+  script.setAttribute("data-cf-beacon", JSON.stringify({ token }));
+  doc.head.appendChild(script);
+  return true;
+}

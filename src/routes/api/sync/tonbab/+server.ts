@@ -23,6 +23,7 @@
  * normal dispatcher with `channel` in every payload so Tonbab can
  * self-filter its own orders. See docs/tonbab-sync.md.
  */
+import { background } from "$lib/server/background";
 import { json } from "@sveltejs/kit";
 import { getSecret } from "$lib/server/secrets/service";
 import {
@@ -71,7 +72,7 @@ export const POST: RequestHandler = async ({ request, platform, locals }) => {
   // carries `channel`, which is Tonbab's self-filter key.
   const orderSvc = new OrderService(env.DB, {
     emitEvent: (event, payload) =>
-      void dispatchEvent(locals.content, { event, payload }),
+      background(platform, dispatchEvent(locals.content, { event, payload })),
   });
 
   const results = await processTonbabSync(env.DB, orderSvc, parsed.body);

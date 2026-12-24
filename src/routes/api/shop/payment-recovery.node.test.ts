@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
+import { cacheControlFor } from "$lib/server/http/cache-policy";
 
 /**
  * Structural guards for payment recovery (#157) and in-page PromptPay
@@ -64,9 +65,17 @@ describe("status endpoint returns THE STATUS ALONE (#157)", () => {
     // comment documenting the reliance and the hook branch it relies on.
     expect(statusSrc).toContain("no-store");
     expect(statusSrc).toMatch(/cacheHook|hooks\.server\.ts/);
-    expect(hooksSrc).toMatch(
-      /path\.startsWith\("\/api\/"\)[\s\S]{0,200}?value = "no-store"/,
-    );
+    expect(hooksSrc).toContain("cacheControlFor(");
+    expect(
+      cacheControlFor({
+        path: "/api/shop/order/KHP-1/status",
+        status: 200,
+        cookieHeader: null,
+        signedIn: false,
+        setsCookie: false,
+        existing: null,
+      }),
+    ).toBe("no-store");
   });
 });
 

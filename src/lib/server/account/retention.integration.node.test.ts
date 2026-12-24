@@ -308,12 +308,13 @@ describe("back-in-stock", () => {
       email: "Wait@Example.com",
       locale: "th",
     });
-    expect(first).toEqual({ ok: true, deduped: false });
+    expect(first).toMatchObject({ ok: true, deduped: false });
     const second = await subscribeBackInStock(d1, {
       variantId: "var-1",
       email: "wait@example.com",
     });
-    expect(second).toEqual({ ok: true, deduped: true });
+    expect(second).toMatchObject({ ok: true, deduped: true });
+    if (first.ok && second.ok) expect(second.token).toBe(first.token);
     expect(rows()).toHaveLength(1);
     expect(rows()[0].locale).toBe("th"); // original row untouched
   });
@@ -321,11 +322,16 @@ describe("back-in-stock", () => {
   it("notifies once, marks notifiedAt, and allows re-subscribe after", async () => {
     const fetchMock = vi.fn().mockResolvedValue({ ok: true });
     vi.stubGlobal("fetch", fetchMock);
-    await subscribeBackInStock(d1, { variantId: "var-1", email: "a@b.co" });
+    await subscribeBackInStock(d1, {
+      variantId: "var-1",
+      email: "a@b.co",
+      confirmed: true,
+    });
     await subscribeBackInStock(d1, {
       variantId: "var-1",
       email: "c@d.co",
       locale: "th",
+      confirmed: true,
     });
 
     const env = {
@@ -360,7 +366,7 @@ describe("back-in-stock", () => {
       variantId: "var-1",
       email: "a@b.co",
     });
-    expect(resub).toEqual({ ok: true, deduped: false });
+    expect(resub).toMatchObject({ ok: true, deduped: false });
     expect(
       rows().filter((r) => r.email === "a@b.co" && r.notified_at === null),
     ).toHaveLength(1);
@@ -373,6 +379,7 @@ describe("back-in-stock", () => {
       await subscribeBackInStock(d1, {
         variantId: "var-1",
         email: `bulk${i}@example.com`,
+        confirmed: true,
       });
     }
     const sent = await notifyBackInStock(
@@ -389,7 +396,11 @@ describe("back-in-stock", () => {
   it("leaves rows pending when Resend is unconfigured", async () => {
     const fetchMock = vi.fn();
     vi.stubGlobal("fetch", fetchMock);
-    await subscribeBackInStock(d1, { variantId: "var-1", email: "a@b.co" });
+    await subscribeBackInStock(d1, {
+      variantId: "var-1",
+      email: "a@b.co",
+      confirmed: true,
+    });
     const sent = await notifyBackInStock({}, d1, "var-1");
     expect(sent).toBe(0);
     expect(fetchMock).not.toHaveBeenCalled();

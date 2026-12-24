@@ -42,7 +42,7 @@
 	);
 	// svelte-ignore state_referenced_locally
 	let newsletterAllowSingle = $state(
-		(data.settings['newsletter.allowSingleOptIn'] as boolean | undefined) ?? true,
+		(data.settings['newsletter.allowSingleOptIn'] as boolean | undefined) ?? false,
 	);
 	// v2.0c — site-wide comments kill switch. Defaults to false.
 	// svelte-ignore state_referenced_locally

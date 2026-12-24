@@ -7,6 +7,7 @@ import {
   MAX_UPLOAD_BYTES,
   problemFromResponse,
 } from "./upload-check";
+import { ALLOWED_UPLOAD_TYPES } from "$lib/server/media/content-type";
 
 describe("checkUpload", () => {
   it("refuses files over the limit before upload", () => {
@@ -63,6 +64,15 @@ describe("limits mirror the upload endpoint", () => {
     expect(formatMegabytes(MAX_UPLOAD_BYTES)).toBe("10 MB");
   });
   it("types", () => {
-    for (const p of ALLOWED_UPLOAD_PREFIXES) expect(server).toContain(`"${p}"`);
+    // The server decides by magic bytes against ALLOWED_UPLOAD_TYPES; the
+    // client pre-check is coarser, but must never refuse a type the
+    // server accepts.
+    expect(server).toContain("ALLOWED_UPLOAD_TYPES");
+    for (const t of ALLOWED_UPLOAD_TYPES) {
+      expect(
+        ALLOWED_UPLOAD_PREFIXES.some((p) => t.startsWith(p)),
+        t,
+      ).toBe(true);
+    }
   });
 });

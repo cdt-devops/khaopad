@@ -43,6 +43,14 @@ import {
 import { requireSameOrigin } from "$lib/server/http/same-origin";
 import { CartService } from "$plugins/shop/cart-service";
 import { canViewOrder } from "$lib/server/shop/order-access";
+import {
+  RATE_LIMITED_BODY,
+  SHOP_RATE_LIMITS,
+  clientIp,
+  hitRateLimit,
+  orderEmailThrottle,
+  shopRateLimitsEnabled,
+} from "$lib/server/shop/rate-limit";
 import { cookieName } from "$lib/paraglide/runtime";
 import { DEFAULT_LOCALE, localePath, toLocale } from "$lib/i18n";
 import type { RequestHandler } from "./$types";
@@ -65,6 +73,19 @@ export const POST: RequestHandler = async ({
   if (originGuard) return originGuard;
   const env = platform?.env;
   if (!env) throw error(503, "Platform not ready");
+
+  // Each call can mint a charge and keep stock held for up to an hour —
+  // cap it per client so a loop cannot hold the shelf hostage.
+  if (
+    shopRateLimitsEnabled(env) &&
+    !(await hitRateLimit(
+      env.DB,
+      SHOP_RATE_LIMITS.checkoutPay,
+      clientIp(request),
+    ))
+  ) {
+    return json(RATE_LIMITED_BODY, { status: 429 });
+  }
 
   const body = (await request.json().catch(() => null)) as {
     orderId?: string;
@@ -95,6 +116,7 @@ export const POST: RequestHandler = async ({
         email: body.email,
         cookies,
         secret: env.BETTER_AUTH_SECRET,
+        throttle: orderEmailThrottle(env, request),
       })))
   ) {
     throw error(404, "Order not found");
@@ -179,6 +201,49 @@ export const POST: RequestHandler = async ({
       );
     }
   };
+
+  // The order must still HOLD its stock before a new charge is minted.
+  // Holds lapse after 15 minutes; a customer coming back later used to
+  // get a fresh charge for units the sweep had already given to someone
+  // else (both orders then paid for one unit). Lapsed holds are re-taken
+  // through the oversell-safe CAS; if the units are gone the order is
+  // cancelled (releasing whatever it still held) and no charge is made.
+  // Fails closed: a payment is never started on unknown stock.
+  {
+    const cartSvc = new CartService(env.DB);
+    let held: Awaited<ReturnType<CartService["reacquireOrderHolds"]>>;
+    try {
+      held = await cartSvc.reacquireOrderHolds(order.id);
+    } catch (err) {
+      console.error(
+        `[shop.pay] could not verify stock holds for ${order.orderNumber}:`,
+        err instanceof Error ? err.message : err,
+      );
+      return json(
+        {
+          ok: false,
+          code: "STOCK_CHECK_FAILED",
+          message: "Could not confirm stock for this order — try again.",
+        },
+        { status: 503 },
+      );
+    }
+    if (!held.ok) {
+      await orderSvc.markCancelled({
+        orderId: order.id,
+        reason: "Cancelled at payment: stock no longer available",
+      });
+      return json(
+        {
+          ok: false,
+          code: "OUT_OF_STOCK",
+          message:
+            "Sorry — an item in this order sold out while it was unpaid. The order has been cancelled.",
+        },
+        { status: 409 },
+      );
+    }
+  }
 
   const persistProviderName = async () => {
     if (provider.name !== (order.providerName ?? "beam")) {

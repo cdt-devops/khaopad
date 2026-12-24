@@ -1,5 +1,6 @@
 import { error } from "@sveltejs/kit";
 import { hasRole } from "$lib/server/auth/permissions";
+import { mediaSecurityHeaders } from "$lib/server/media/content-type";
 import type { RequestHandler } from "./$types";
 
 /**
@@ -34,6 +35,8 @@ export const GET: RequestHandler = async ({ locals, params, setHeaders }) => {
     "Content-Type": record.mimeType,
     "Content-Length": String(record.size),
     "Cache-Control": "public, max-age=31536000, immutable",
+    // Sandboxing CSP + nosniff on every file; non-inline types download.
+    ...mediaSecurityHeaders(record.mimeType, record.filename),
   });
 
   return new Response(stream);

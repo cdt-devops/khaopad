@@ -45,7 +45,6 @@ import {
   inArray,
   isNotNull,
   isNull,
-  like,
   lt,
   lte,
   ne,
@@ -92,7 +91,9 @@ function requireColumn(
   name: string,
   ctx: string,
 ): SQLiteColumnLike {
-  const col = columnsOf(table)[name];
+  const columns = columnsOf(table);
+  // Own keys only: `constructor` / `toString` must not resolve to a column.
+  const col = Object.hasOwn(columns, name) ? columns[name] : undefined;
   if (!col) {
     throw new QueryError(`Unknown field "${name}" on ${ctx}`, "UNKNOWN_FIELD");
   }
@@ -109,7 +110,14 @@ type SQLiteColumnLike = Column;
 
 /** Normalizes a populate spec to its object form. */
 function toNode(spec: PopulateSpec): PopulateNode {
-  return spec === true ? {} : spec === false ? {} : spec;
+  if (!spec || typeof spec !== "object") return {};
+  // Copy own properties only, so an inherited (polluted or crafted)
+  // prototype can't smuggle in `populate` / `fields` / `locale`.
+  const node: PopulateNode = {};
+  if (Object.hasOwn(spec, "fields")) node.fields = spec.fields;
+  if (Object.hasOwn(spec, "populate")) node.populate = spec.populate;
+  if (Object.hasOwn(spec, "locale")) node.locale = spec.locale;
+  return node;
 }
 
 export interface QueryEngineOptions {
@@ -183,6 +191,11 @@ export class QueryEngine {
     );
     const page = Math.max(1, Math.floor(query.page ?? 1));
     const offset = (page - 1) * limit;
+    // `page=Infinity` / `1e20` would bind a non-integer OFFSET and fail
+    // inside SQLite as a 500; it is a caller error.
+    if (!Number.isSafeInteger(offset)) {
+      throw new QueryError("page is out of range", "INVALID_PARAM");
+    }
 
     this.assertDepth(query.populate, 1);
 
@@ -267,7 +280,9 @@ export class QueryEngine {
     // with default fields. Expanded here rather than in the parser
     // because only the registry knows what "every relation" means.
     const expanded: Record<string, PopulateSpec> =
-      populate["*"] !== undefined && populate["*"] !== false
+      Object.hasOwn(populate, "*") &&
+      populate["*"] !== undefined &&
+      populate["*"] !== false
         ? Object.fromEntries(
             Object.entries(collection.relations)
               // Inverse relations are opt-in by name — see RelationDef.
@@ -278,7 +293,9 @@ export class QueryEngine {
 
     for (const [relationName, spec] of Object.entries(expanded)) {
       if (spec === false) continue;
-      const relation = collection.relations[relationName];
+      const relation = Object.hasOwn(collection.relations, relationName)
+        ? collection.relations[relationName]
+        : undefined;
       if (!relation) {
         throw new QueryError(
           `Unknown relation "${relationName}" on ${collection.apiId}`,
@@ -1098,7 +1115,9 @@ export class QueryEngine {
       case "$contains":
         // Escape LIKE wildcards in user input so a `%` in a search term
         // is matched literally instead of turning into "match anything".
-        return like(col, `%${this.escapeLike(String(raw))}%`);
+        // SQLite has no default LIKE escape character, so the ESCAPE
+        // clause is what makes the backslashes from escapeLike count.
+        return sql`${col} LIKE ${`%${this.escapeLike(String(raw))}%`} ESCAPE '\\'`;
       case "$null":
         return raw === false ? isNotNull(col) : isNull(col);
       case "$notNull":
@@ -1163,7 +1182,7 @@ export class QueryEngine {
       );
     }
     for (const spec of Object.values(populate)) {
-      if (spec && typeof spec === "object" && spec.populate) {
+      if (spec && typeof spec === "object" && Object.hasOwn(spec, "populate")) {
         this.assertDepth(spec.populate, depth + 1);
       }
     }
