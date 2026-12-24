@@ -217,7 +217,7 @@
 		</div>
 
 		{#if selectedVariant.available > 0}
-			<p class="text-sm text-green-700">
+			<p class="text-sm text-green-800 dark:text-green-400">
 				{selectedVariant.available > 10
 					? m.shop_in_stock()
 					: m.shop_only_n_left({ count: selectedVariant.available })}
@@ -230,7 +230,7 @@
 			{#key selectedVariant.id}
 				<div class="max-w-sm rounded-md border border-border p-3">
 					{#if bisDone}
-						<p class="text-sm text-green-700">
+						<p class="text-sm text-green-800 dark:text-green-400">
 							{bisNeedsConfirm ? m.shop_bis_check_email() : m.shop_bis_success()}
 						</p>
 					{:else}

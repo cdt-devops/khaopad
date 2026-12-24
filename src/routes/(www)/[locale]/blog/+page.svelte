@@ -29,7 +29,12 @@
 
 	<!-- Search form. Plain GET so the URL is shareable and search engines
 	     can't accidentally index a "no results" state through a POST. -->
-	<form method="GET" class="mb-6 flex flex-wrap gap-2" role="search">
+	<form
+		method="GET"
+		class="mb-6 flex flex-wrap gap-2"
+		role="search"
+		aria-label={m.search_landmark_blog()}
+	>
 		<input
 			type="search"
 			name="q"

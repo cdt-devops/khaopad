@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { Languages } from 'lucide-svelte';
 	import { getLocale, cookieName, cookieMaxAge } from '$lib/paraglide/runtime';
+	import * as m from '$lib/paraglide/messages';
 
 	const current = $derived(getLocale());
 	const next = $derived(current === 'en' ? 'th' : 'en');
@@ -34,9 +35,9 @@
 <button
 	type="button"
 	onclick={switchLocale}
-	class="inline-flex h-8 items-center gap-1.5 rounded-md border border-border px-2.5 text-xs font-semibold uppercase tracking-wider text-muted-foreground hover:bg-accent hover:text-accent-foreground"
-	aria-label={`Switch to ${next === 'th' ? 'Thai' : 'English'}`}
-	title={`Switch to ${next === 'th' ? 'Thai' : 'English'}`}
+	class="inline-flex h-11 items-center gap-1.5 rounded-md border border-border px-2.5 text-xs font-semibold uppercase tracking-wider text-muted-foreground hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:h-8"
+	aria-label={next === 'th' ? m.admin_locale_switch_to_th() : m.admin_locale_switch_to_en()}
+	title={next === 'th' ? m.admin_locale_switch_to_th() : m.admin_locale_switch_to_en()}
 >
 	<Languages class="h-3.5 w-3.5" aria-hidden="true" />
 	{next.toUpperCase()}

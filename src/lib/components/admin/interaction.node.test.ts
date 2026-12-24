@@ -118,7 +118,7 @@ describe("CommandPalette", () => {
 
   it("gives the backdrop a real focusable control", () => {
     // A bare <div onclick> to dismiss is invisible to keyboard users.
-    expect(src).toMatch(/<button[^>]*aria-label="Close"/);
+    expect(src).toMatch(/<button[^>]*aria-label=\{m\.admin_close\(\)\}/);
   });
 
   it("clamps the cursor when results shrink", () => {

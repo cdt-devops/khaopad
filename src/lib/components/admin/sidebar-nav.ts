@@ -260,7 +260,7 @@ registerNavGroup({
       // guards. The index now renders read-only for editors; DEFINING a
       // type (a schema change) remains admin-gated at the action level.
       href: "/admin/content",
-      label: () => "Content types",
+      label: m.admin_nav_content_types,
       icon: Database,
       roles: ["super_admin", "admin", "editor"],
     },
@@ -268,7 +268,7 @@ registerNavGroup({
       // Phase 3 (#88/#130): typed spec/attribute definitions. Editors can
       // view; create/delete actions are admin-gated server-side.
       href: "/admin/specs",
-      label: () => "Specs",
+      label: m.admin_nav_specs,
       icon: Ruler,
       roles: ["super_admin", "admin", "editor"],
     },
@@ -342,7 +342,7 @@ registerNavGroup({
     },
     {
       href: "/admin/settings/secrets",
-      label: () => "Credentials",
+      label: m.admin_nav_credentials,
       icon: KeyRound,
       // super_admin only — these keys create charges and issue refunds.
       // Deliberately narrower than site settings, which admits `admin`.
