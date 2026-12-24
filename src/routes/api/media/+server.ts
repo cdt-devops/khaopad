@@ -1,9 +1,13 @@
 import { error, json } from "@sveltejs/kit";
 import { hasRole } from "$lib/server/auth/permissions";
+import {
+  ALLOWED_UPLOAD_TYPES,
+  EXTENSION_FOR_TYPE,
+  sniffMediaType,
+} from "$lib/server/media/content-type";
 import type { RequestHandler } from "./$types";
 
 const MAX_UPLOAD_BYTES = 10 * 1024 * 1024; // 10 MB
-const ALLOWED_PREFIXES = ["image/", "video/", "audio/", "application/pdf"];
 
 /**
  * POST /api/media
@@ -43,13 +47,21 @@ export const POST: RequestHandler = async ({ request, locals }) => {
     throw error(413, `File exceeds ${MAX_UPLOAD_BYTES} bytes`);
   }
 
-  const mime = file.type || "application/octet-stream";
-  if (!ALLOWED_PREFIXES.some((p) => mime.startsWith(p))) {
-    throw error(415, `Unsupported content type: ${mime}`);
-  }
-
+  // The stored (and later served) type comes from the file's own bytes,
+  // never from the client's claim: an SVG, or HTML labelled image/png,
+  // is refused.
   const data = await file.arrayBuffer();
-  const filename = sanitizeFilename(file.name || "upload.bin");
+  const mime = sniffMediaType(data);
+  if (!mime) {
+    throw error(
+      415,
+      `Unsupported file type. Allowed: ${ALLOWED_UPLOAD_TYPES.join(", ")}`,
+    );
+  }
+  const filename = withExtension(
+    sanitizeFilename(file.name || "upload"),
+    EXTENSION_FOR_TYPE[mime],
+  );
 
   const record = await locals.media.upload({
     filename,
@@ -84,4 +96,10 @@ function sanitizeFilename(name: string): string {
     .replace(/[^\w.\-+ ]/g, "_")
     .trim();
   return base || "upload.bin";
+}
+
+/** Make the stored name's extension match the sniffed type. */
+function withExtension(name: string, ext: string): string {
+  const stem = name.replace(/\.[^.]*$/, "") || "upload";
+  return `${stem}.${ext}`;
 }

@@ -1,3 +1,4 @@
+import { safeNavUrl } from "$lib/safe-url";
 import type {
   ContentProvider,
   Locale,
@@ -23,7 +24,9 @@ export function navItemHref(
 ): string {
   switch (item.kind) {
     case "custom":
-      return item.customUrl ?? "#";
+      // Re-checked on render: a row stored before save-time validation
+      // existed must not emit a `javascript:` (or similar) href.
+      return safeNavUrl(item.customUrl) ?? "#";
     case "page": {
       const slug = item.targetId
         ? lookup.pageSlugById.get(item.targetId)
@@ -48,6 +51,9 @@ export function navItemHref(
         : undefined;
       return slug ? `/${locale}/blog?tag=${slug}` : "#";
     }
+    default:
+      // Unknown kind (bad row): a dead link rather than `undefined`.
+      return "#";
   }
 }
 

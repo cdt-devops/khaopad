@@ -329,7 +329,7 @@
 
 	{#if data.descriptionHtml}
 		<section class="prose prose-sm max-w-none dark:prose-invert">
-			<!-- eslint-disable-next-line svelte/no-at-html-tags -- admin-authored markdown rendered server-side by marked; same trust model as blog/pages bodies (authoring is role-gated). Not visitor input. -->
+			<!-- eslint-disable-next-line svelte/no-at-html-tags -- admin-authored markdown rendered server-side by renderMarkdown ($lib/markdown), which reduces raw HTML to an allowlist. -->
 			{@html data.descriptionHtml}
 		</section>
 	{/if}
