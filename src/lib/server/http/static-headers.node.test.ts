@@ -41,9 +41,7 @@ function workerSecurityHeaders(): Record<string, string> {
 }
 
 describe("_headers", () => {
-  const rules = parseHeadersFile(
-    readFileSync(`${root}_headers`, "utf8"),
-  );
+  const rules = parseHeadersFile(readFileSync(`${root}_headers`, "utf8"));
 
   it("has a catch-all rule", () => {
     expect(rules.has("/*")).toBe(true);
