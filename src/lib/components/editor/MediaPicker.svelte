@@ -1,5 +1,6 @@
 <script lang="ts">
 	import * as m from '$lib/paraglide/messages';
+	import { focusTrap } from '$lib/components/admin/focus-trap';
 	import type { MediaRecord } from '$lib/server/media/types';
 
 	let {
@@ -47,12 +48,7 @@
 		close();
 	}
 
-	function handleKeydown(e: KeyboardEvent) {
-		if (e.key === 'Escape') close();
-	}
 </script>
-
-<svelte:window onkeydown={handleKeydown} />
 
 {#if open}
 	<div
@@ -66,14 +62,16 @@
 			role="dialog"
 			aria-modal="true"
 			aria-label={m.cms_editor_media_picker_title()}
+			use:focusTrap={{ onEscape: close }}
 		>
 			<header class="flex items-center justify-between p-4 border-b border-border">
 				<h2 class="font-semibold">{m.cms_editor_media_picker_title()}</h2>
 				<button
 					type="button"
 					onclick={close}
-					class="text-muted-foreground hover:text-foreground text-sm"
+					class="grid h-11 w-11 place-items-center rounded-md text-muted-foreground hover:text-foreground text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
 					aria-label={m.cms_cancel()}
+					data-autofocus
 				>
 					✕
 				</button>

@@ -213,7 +213,7 @@
 	}}
 >
 	{#if formState?.error}
-		<div class="bg-destructive/10 text-destructive text-sm p-3 rounded-md">
+		<div role="alert" class="bg-destructive/10 text-destructive text-sm p-3 rounded-md">
 			{formState.error}
 		</div>
 	{/if}
@@ -244,7 +244,7 @@
 		</label>
 
 		<div class="block">
-			<span class="text-sm font-medium">{m.cms_body()}</span>
+			<label for="body_en" class="text-sm font-medium">{m.cms_body()}</label>
 			<div class="mt-1">
 				<MarkdownEditor
 					bind:this={editorEn}
@@ -312,7 +312,7 @@
 		</label>
 
 		<div class="block">
-			<span class="text-sm font-medium">{m.cms_body()}</span>
+			<label for="body_th" class="text-sm font-medium">{m.cms_body()}</label>
 			<div class="mt-1">
 				<MarkdownEditor
 					bind:this={editorTh}
@@ -414,7 +414,7 @@
 							value={mode}
 							checked={commentsMode === mode}
 							onchange={() => (commentsMode = mode as CommentsMode)}
-							class="h-3.5 w-3.5"
+							class="h-5 w-5"
 						/>
 						<span class="capitalize">{mode}</span>
 					</label>
@@ -496,7 +496,7 @@
 								name="tag_ids"
 								value={tag.id}
 								bind:group={tagIds}
-								class="h-3.5 w-3.5"
+								class="h-5 w-5"
 							/>
 							<span>{tag.localizations.en?.name ?? tag.slug}</span>
 						</label>

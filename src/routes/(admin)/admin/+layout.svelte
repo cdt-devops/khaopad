@@ -1,7 +1,9 @@
 <script lang="ts">
 	import { resolve } from '$app/paths';
 	import '../../../app.css';
-	import { goto } from '$app/navigation';
+	import { afterNavigate, goto } from '$app/navigation';
+	import * as m from '$lib/paraglide/messages';
+	import { focusTrap } from '$lib/components/admin/focus-trap';
 	import { Menu, X } from 'lucide-svelte';
 	import Sidebar from '$lib/components/admin/Sidebar.svelte';
 	import AdminLocaleToggle from '$lib/components/admin/AdminLocaleToggle.svelte';
@@ -21,6 +23,12 @@
 	} = $props();
 
 	let mobileOpen = $state(false);
+
+	// The drawer is a modal: close it whenever a link inside it (or
+	// anything else) navigates, so it never stays open over the new page.
+	afterNavigate(() => {
+		mobileOpen = false;
+	});
 
 	// Picks up the stored preference and follows OS changes while mounted.
 	// The pre-paint class is set by the inline script in app.html; this
@@ -79,6 +87,13 @@
 	<!-- Auth pages (login / signup) render full-bleed without the shell. -->
 	{@render children()}
 {:else}
+	<!-- Skip link: first tab stop, jumps past ~25 sidebar links. -->
+	<a
+		href="#main-content"
+		class="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-[60] focus:rounded-md focus:bg-primary focus:px-4 focus:py-2 focus:text-sm focus:font-medium focus:text-primary-foreground focus:shadow-lg"
+	>
+		{m.skip_to_content()}
+	</a>
 	<div class="flex min-h-screen bg-background">
 		<!--
 			Desktop sidebar (lg+).
@@ -101,11 +116,17 @@
 				onclick={() => (mobileOpen = false)}
 				role="presentation"
 			></div>
+			<!--
+				focusTrap moves focus into the drawer, keeps Tab inside it,
+				closes on Escape and hands focus back to the menu button.
+			-->
 			<div
+				id="admin-mobile-nav"
 				class="fixed inset-y-0 left-0 z-50 lg:hidden"
 				role="dialog"
 				aria-modal="true"
-				aria-label="Navigation"
+				aria-label={m.admin_nav_label()}
+				use:focusTrap={{ onEscape: () => (mobileOpen = false) }}
 			>
 				<Sidebar user={data.user} onLogout={logout} enabledPlugins={data.enabledPlugins} />
 			</div>
@@ -116,12 +137,15 @@
 			<!-- Topbar -->
 			<header
 				class="sticky top-0 z-30 flex h-14 items-center gap-3 border-b border-border bg-background/80 px-4 backdrop-blur-sm sm:px-6"
+				inert={mobileOpen}
 			>
 				<button
 					type="button"
 					onclick={() => (mobileOpen = !mobileOpen)}
-					class="grid h-8 w-8 place-items-center rounded-md text-muted-foreground hover:bg-accent hover:text-accent-foreground lg:hidden"
-					aria-label={mobileOpen ? 'Close menu' : 'Open menu'}
+					class="grid h-11 w-11 place-items-center rounded-md text-muted-foreground hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring lg:hidden"
+					aria-label={mobileOpen ? m.admin_menu_close() : m.admin_menu_open()}
+					aria-expanded={mobileOpen}
+					aria-controls="admin-mobile-nav"
 				>
 					{#if mobileOpen}
 						<X class="h-4 w-4" />
@@ -141,7 +165,7 @@
 				which every page wraps its content in — applying them here
 				too would double the padding on all 41 pages.
 			-->
-			<main class="flex-1">
+			<main id="main-content" tabindex="-1" class="flex-1 focus:outline-none" inert={mobileOpen}>
 				{@render children()}
 			</main>
 

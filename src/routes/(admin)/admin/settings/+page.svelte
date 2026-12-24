@@ -179,7 +179,7 @@
 		}}
 	>
 		{#if form?.error}
-			<div
+			<div role="alert"
 				class="mb-6 rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2.5 text-sm text-destructive"
 			>
 				{form.error}
@@ -392,18 +392,17 @@
 			</CardContent>
 		</Card>
 
-		<!-- v3.16 C4 — plain English; the C6 Thai sweep owns admin i18n. -->
+		<!-- v3.16 C4 — shop order notifications. -->
 		<Card class="mt-6">
 			<CardHeader>
-				<CardTitle>Shop notifications</CardTitle>
+				<CardTitle>{m.admin_settings_shop_notifications()}</CardTitle>
 			</CardHeader>
 			<CardContent class="space-y-4">
 				<p class="text-xs text-muted-foreground">
-					Get notified the moment an order is paid. LINE Notify is configured
-					separately under Settings → Secrets (LINE Notify token).
+					{m.admin_settings_shop_notifications_help()}
 				</p>
 				<div class="space-y-1.5">
-					<Label for="shop_notify_email">New-order notification email</Label>
+					<Label for="shop_notify_email">{m.admin_settings_shop_notify_email()}</Label>
 					<Input
 						id="shop_notify_email"
 						name="shop_notify_email"
@@ -412,27 +411,23 @@
 						placeholder="orders@yourshop.com"
 					/>
 					<p class="text-xs text-muted-foreground">
-						Sent via Resend when an order transitions to paid. Leave empty to
-						disable the email channel.
+						{m.admin_settings_shop_notify_email_help()}
 					</p>
 				</div>
 			</CardContent>
 		</Card>
 
-		<!-- v3.17 D5 — merchant tax identity, shown on /admin/reports.
-		     Plain English like the card above; the Thai admin sweep owns i18n. -->
+		<!-- v3.17 D5 — merchant tax identity, shown on /admin/reports. -->
 		<Card class="mt-6">
 			<CardHeader>
-				<CardTitle>Merchant tax details</CardTitle>
+				<CardTitle>{m.admin_settings_merchant_tax()}</CardTitle>
 			</CardHeader>
 			<CardContent class="space-y-4">
 				<p class="text-xs text-muted-foreground">
-					Shown on the finance report header — groundwork for Thai tax
-					invoices (ใบกำกับภาษี). The full per-order invoice document ships
-					later.
+					{m.admin_settings_merchant_tax_help()}
 				</p>
 				<div class="space-y-1.5">
-					<Label for="merchant_legal_name">Legal name</Label>
+					<Label for="merchant_legal_name">{m.admin_settings_merchant_legal_name()}</Label>
 					<Input
 						id="merchant_legal_name"
 						name="merchant_legal_name"
@@ -441,7 +436,7 @@
 					/>
 				</div>
 				<div class="space-y-1.5">
-					<Label for="merchant_tax_id">Tax ID (เลขประจำตัวผู้เสียภาษี)</Label>
+					<Label for="merchant_tax_id">{m.admin_settings_merchant_tax_id()}</Label>
 					<Input
 						id="merchant_tax_id"
 						name="merchant_tax_id"
@@ -455,23 +450,21 @@
 		<!-- v3.17 D6 — design settings. Two stores must be able to look
 		     different: the color lands on --color-primary via an inline
 		     style in the (www) layout; the logo renders in the header;
-		     the hero copy replaces the homepage defaults per locale.
-		     Plain English like the cards above (Thai sweep owns admin i18n). -->
+		     the hero copy replaces the homepage defaults per locale. -->
 		<Card class="mt-6">
 			<CardHeader>
-				<CardTitle>Design</CardTitle>
+				<CardTitle>{m.admin_settings_design()}</CardTitle>
 			</CardHeader>
 			<CardContent class="space-y-4">
 				<p class="text-xs text-muted-foreground">
-					Brand the public site. All fields optional — leave blank to keep
-					the built-in look.
+					{m.admin_settings_design_help()}
 				</p>
 				<div class="space-y-1.5">
-					<Label for="theme_primary_color">Primary color</Label>
+					<Label for="theme_primary_color">{m.admin_settings_primary_color()}</Label>
 					<div class="flex items-center gap-2">
 						<input
 							type="color"
-							aria-label="Primary color picker"
+							aria-label={m.admin_settings_color_picker({ name: m.admin_settings_primary_color() })}
 							value={/^#[0-9a-fA-F]{6}$/.test(themePrimaryColor)
 								? themePrimaryColor
 								: '#1f1f24'}
@@ -487,22 +480,19 @@
 						/>
 					</div>
 					<p class="text-xs text-muted-foreground">
-						Hex only (#rrggbb). Applied to buttons, links and accents on the
-						public site via the --color-primary token.
+						{m.admin_settings_primary_color_help()}
 					</p>
 				</div>
 				<!-- #174 Step 5 — theme tokens. Same idiom as the primary color
 				     above: picker + hex input for colors, plain inputs for the
-				     radius and font. These use Paraglide keys (the Step 5 fields
-				     were added after the plain-English D6 card; new fields follow
-				     the i18n layer). -->
+				     radius and font. -->
 				<div class="grid gap-4 sm:grid-cols-3">
 					<div class="space-y-1.5">
 						<Label for="theme_background_color">{m.cms_settings_theme_background()}</Label>
 						<div class="flex items-center gap-2">
 							<input
 								type="color"
-								aria-label="Background color picker"
+								aria-label={m.admin_settings_color_picker({ name: m.cms_settings_theme_background() })}
 								value={/^#[0-9a-fA-F]{6}$/.test(themeBackgroundColor)
 									? themeBackgroundColor
 									: '#ffffff'}
@@ -523,7 +513,7 @@
 						<div class="flex items-center gap-2">
 							<input
 								type="color"
-								aria-label="Text color picker"
+								aria-label={m.admin_settings_color_picker({ name: m.cms_settings_theme_foreground() })}
 								value={/^#[0-9a-fA-F]{6}$/.test(themeForegroundColor)
 									? themeForegroundColor
 									: '#252525'}
@@ -544,7 +534,7 @@
 						<div class="flex items-center gap-2">
 							<input
 								type="color"
-								aria-label="Accent color picker"
+								aria-label={m.admin_settings_color_picker({ name: m.cms_settings_theme_accent() })}
 								value={/^#[0-9a-fA-F]{6}$/.test(themeAccentColor)
 									? themeAccentColor
 									: '#f7f7f7'}
@@ -594,7 +584,7 @@
 					</div>
 				</div>
 				<div class="space-y-1.5">
-					<Label for="theme_logo_media_id">Logo media ID</Label>
+					<Label for="theme_logo_media_id">{m.admin_settings_logo_media_id()}</Label>
 					<Input
 						id="theme_logo_media_id"
 						name="theme_logo_media_id"
@@ -603,32 +593,29 @@
 						class="font-mono"
 					/>
 					<p class="text-xs text-muted-foreground">
-						Paste a media ID from the Media library (use its "Copy ID"
-						button) — there is no picker here yet. Shown in the public
-						header next to the site name.
+						{m.admin_settings_logo_media_id_help()}
 					</p>
 				</div>
 				<div class="grid gap-4 sm:grid-cols-2">
 					<div class="space-y-1.5">
-						<Label for="hero_title_en">Hero title (EN)</Label>
+						<Label for="hero_title_en">{m.admin_settings_hero_title_en()}</Label>
 						<Input id="hero_title_en" name="hero_title_en" bind:value={heroTitleEn} />
 					</div>
 					<div class="space-y-1.5">
-						<Label for="hero_title_th">Hero title (TH)</Label>
+						<Label for="hero_title_th">{m.admin_settings_hero_title_th()}</Label>
 						<Input id="hero_title_th" name="hero_title_th" bind:value={heroTitleTh} />
 					</div>
 					<div class="space-y-1.5">
-						<Label for="hero_subtitle_en">Hero subtitle (EN)</Label>
+						<Label for="hero_subtitle_en">{m.admin_settings_hero_subtitle_en()}</Label>
 						<Input id="hero_subtitle_en" name="hero_subtitle_en" bind:value={heroSubtitleEn} />
 					</div>
 					<div class="space-y-1.5">
-						<Label for="hero_subtitle_th">Hero subtitle (TH)</Label>
+						<Label for="hero_subtitle_th">{m.admin_settings_hero_subtitle_th()}</Label>
 						<Input id="hero_subtitle_th" name="hero_subtitle_th" bind:value={heroSubtitleTh} />
 					</div>
 				</div>
 				<p class="text-xs text-muted-foreground">
-					Homepage hero copy per locale. A blank locale falls back to
-					English, then to the built-in site name and description.
+					{m.admin_settings_hero_help()}
 				</p>
 			</CardContent>
 		</Card>

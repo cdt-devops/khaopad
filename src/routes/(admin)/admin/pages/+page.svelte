@@ -99,7 +99,7 @@
 					<div class="space-y-3">
 						<p class="text-sm text-muted-foreground">{m.cms_pages_empty()}</p>
 						<form method="POST" action="?/seedLegal" use:enhance>
-							<Button type="submit" variant="outline">{m.cms_pages_seed_legal()}</Button>
+							<Button type="submit" variant="outline" class="h-auto min-h-11 max-w-full whitespace-normal py-2 text-left sm:min-h-9">{m.cms_pages_seed_legal()}</Button>
 						</form>
 					</div>
 				{/if}
