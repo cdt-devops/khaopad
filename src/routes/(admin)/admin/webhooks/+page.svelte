@@ -336,7 +336,7 @@
 									<td class="px-3 py-2">{webhookLabel.get(d.webhookId) ?? d.webhookId}</td>
 									<td class="px-3 py-2">
 										<code>{d.event}</code>
-										<code class="block text-[10px] text-muted-foreground" title="X-Khaopad-Event-Id">
+										<code class="block text-xs text-muted-foreground" title="X-Khaopad-Event-Id">
 											{d.eventId}
 										</code>
 									</td>
