@@ -92,7 +92,8 @@ declare global {
         BEAM_WEBHOOK_SECRET?: string;
         BEAM_BASE_URL?: string;
         /**
-         * Shared secret for /api/shop/cron/sweep and /api/telemetry/cron.
+         * Shared secret for /api/shop/cron/sweep, /api/webhooks/cron/retry
+         * and /api/telemetry/cron.
          * A secret (`wrangler secret put CRON_SECRET --env <env>`, or
          * .dev.vars locally), never a wrangler.toml [vars] entry. Callers
          * send it as the `X-Cron-Secret` header. Absent = endpoints 401.

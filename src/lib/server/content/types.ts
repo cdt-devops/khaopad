@@ -548,6 +548,63 @@ export interface ContentProvider {
     webhookId: string,
     limit?: number,
   ): Promise<WebhookDeliveryRecord[]>;
+  /**
+   * Durable delivery (#113). Insert a `pending` delivery of one event to
+   * one webhook. `nextAttemptAt` is normally a claim lease: the caller
+   * attempts it straight away, and the retry sweep only takes it over if
+   * that attempt never reports back.
+   */
+  createWebhookDelivery(data: {
+    webhookId: string;
+    event: WebhookEvent;
+    eventId: string;
+    payload: string;
+    nextAttemptAt: string;
+  }): Promise<WebhookDeliveryRecord>;
+  getWebhookDelivery(id: string): Promise<WebhookDeliveryRecord | null>;
+  /** Pending deliveries due at `now`, oldest due first. */
+  listDueWebhookDeliveries(
+    now: string,
+    limit: number,
+  ): Promise<WebhookDeliveryRecord[]>;
+  /**
+   * Compare-and-set claim: moves `next_attempt_at` from `expected` to
+   * `leaseUntil` only if the row is still pending at `expected`. True
+   * when this caller won the row.
+   */
+  claimWebhookDelivery(
+    id: string,
+    expected: string,
+    leaseUntil: string,
+  ): Promise<boolean>;
+  /** Record the outcome of an attempt on a pending delivery. */
+  finishWebhookDeliveryAttempt(
+    id: string,
+    data: {
+      status: WebhookDeliveryStatus;
+      attempt: number;
+      nextAttemptAt: string | null;
+      responseStatus: number | null;
+      responseExcerpt: string | null;
+      durationMs: number | null;
+    },
+  ): Promise<void>;
+  /**
+   * Put a `failed` or `dead` delivery back to `pending` with a fresh
+   * attempt budget, claimed until `leaseUntil`. Null if the row is
+   * missing or not in a terminal failure state.
+   */
+  requeueWebhookDelivery(
+    id: string,
+    leaseUntil: string,
+  ): Promise<WebhookDeliveryRecord | null>;
+  /** Newest deliveries across all webhooks, optionally by status. */
+  listRecentWebhookDeliveries(opts?: {
+    limit?: number;
+    statuses?: WebhookDeliveryStatus[];
+  }): Promise<WebhookDeliveryRecord[]>;
+  /** Delete up to `limit` terminal deliveries created before `before`. */
+  pruneWebhookDeliveries(before: string, limit: number): Promise<number>;
 
   // API keys (v2.0d)
   listApiKeys(): Promise<ApiKeyRecord[]>;
@@ -866,10 +923,16 @@ export interface WebhookUpdateInput {
   enabled?: boolean;
 }
 
+/** See migration 0043 for what each state means. */
+export type WebhookDeliveryStatus = "pending" | "succeeded" | "failed" | "dead";
+
 export interface WebhookDeliveryRecord {
   id: string;
   webhookId: string;
   event: WebhookEvent;
+  /** Stable across attempts and webhooks (`X-Khaopad-Event-Id`). */
+  eventId: string;
+  status: WebhookDeliveryStatus;
   /** Stored as JSON string. */
   payload: string;
   responseStatus: number | null;
@@ -879,6 +942,7 @@ export interface WebhookDeliveryRecord {
   nextAttemptAt: string | null;
   ok: boolean;
   createdAt: string;
+  updatedAt: string | null;
 }
 
 // ─── API keys (v2.0d) ────────────────────────────────────

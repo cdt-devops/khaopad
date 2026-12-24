@@ -701,9 +701,11 @@ export const webhooks = sqliteTable("webhooks", {
     .$defaultFn(() => new Date().toISOString()),
 });
 
-// Each delivery attempt — successful or failed. Bounded retention by
-// the operator (delete old rows manually for now; a future v2.x cron
-// can prune). The CMS delivery log reads from here.
+// One delivery of one event to one webhook (#113, migration 0043),
+// updated in place on every attempt. Rows written before 0043 are
+// per-attempt records with a terminal status. Pending rows are drained
+// by /api/webhooks/cron/retry; terminal rows older than the retention
+// window are pruned by the same sweep. The CMS delivery log reads here.
 
 export const webhookDeliveries = sqliteTable("webhook_deliveries", {
   id: text("id").primaryKey(),
@@ -720,16 +722,27 @@ export const webhookDeliveries = sqliteTable("webhook_deliveries", {
   responseExcerpt: text("response_excerpt"),
   /** Wall-clock ms taken by the fetch. */
   durationMs: integer("duration_ms"),
-  /** 1-based attempt counter; first try is 1. */
+  /** Attempts made so far (0 until the first one finishes). */
   attempt: integer("attempt").notNull().default(1),
-  /** When `attempt < max_attempts` and `ok=false`, this is the next
-   *  retry time; the dispatcher polls due rows on a cron tick. Null
-   *  when delivered or exhausted. */
+  /** While `status = 'pending'`: when the next attempt is due (or, while
+   *  an attempt is in flight, when its claim lapses). Null otherwise. */
   nextAttemptAt: text("next_attempt_at"),
   ok: integer("ok", { mode: "boolean" }).notNull().default(false),
   createdAt: text("created_at")
     .notNull()
     .$defaultFn(() => new Date().toISOString()),
+  /** Stable event id, the same on every attempt and every webhook; sent
+   *  as `X-Khaopad-Event-Id`. Null only on rows from before 0043 that
+   *  the migration did not backfill. */
+  eventId: text("event_id"),
+  /** pending | succeeded | failed | dead — see migration 0043. */
+  status: text("status", {
+    enum: ["pending", "succeeded", "failed", "dead"],
+  })
+    .notNull()
+    .default("pending"),
+  /** Time of the last attempt or requeue. */
+  updatedAt: text("updated_at"),
 });
 
 // ─── API keys (v2.0d) ────────────────────────────────────

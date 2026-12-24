@@ -3,10 +3,9 @@
  *
  * On Cloudflare Workers, a promise that is still pending when the
  * Response is returned may be cancelled once the isolate is done with
- * the request. A bare `void dispatchEvent(...)` therefore loses webhook
- * retries (the dispatcher sleeps 250 ms / 1500 ms between attempts) and
- * their `webhook_deliveries` rows, and `void track(...)` loses analytics
- * inserts.
+ * the request. A bare `void dispatchEvent(...)` can therefore be cut off
+ * mid-attempt (the delivery then waits for the retry sweep), and
+ * `void track(...)` loses analytics inserts.
  *
  * `background(platform, promise)` hands the promise to
  * `platform.context.waitUntil` when the adapter supplies one, so the

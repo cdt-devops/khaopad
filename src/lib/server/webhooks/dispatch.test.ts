@@ -4,6 +4,7 @@ import type { ContentProvider, WebhookRecord } from "$lib/server/content/types";
 
 type Delivery = {
   ok: boolean;
+  status: string;
   responseStatus: number | null;
   responseExcerpt: string | null;
   attempt: number;
@@ -21,9 +22,20 @@ function provider(url: string) {
   } as unknown as WebhookRecord;
   const content = {
     listWebhooksByEvent: async () => [webhook],
-    recordWebhookDelivery: async (d: Delivery) => {
-      deliveries.push(d);
+    getWebhook: async () => webhook,
+    createWebhookDelivery: async (d: Record<string, unknown>) => ({
+      ...d,
+      id: "d1",
+      attempt: 0,
+      status: "pending",
+    }),
+    finishWebhookDeliveryAttempt: async (
+      _id: string,
+      d: Omit<Delivery, "ok">,
+    ) => {
+      deliveries.push({ ...d, ok: d.status === "succeeded" });
     },
+    listDueWebhookDeliveries: async () => [],
   } as unknown as ContentProvider;
   return { content, deliveries };
 }
@@ -39,7 +51,7 @@ const send = (content: ContentProvider) =>
   });
 
 describe("webhook delivery", () => {
-  it("does not follow redirects and counts a 3xx as a failure", async () => {
+  it("does not follow redirects and counts a 3xx as a non-retryable failure", async () => {
     const fetchMock = vi.fn(
       async () =>
         new Response("secret body of somewhere else", {
@@ -50,26 +62,24 @@ describe("webhook delivery", () => {
     vi.stubGlobal("fetch", fetchMock);
     const { content, deliveries } = provider("https://hooks.example.com/r");
 
-    // Real timers: three attempts with the built-in 250 ms / 1.5 s backoff.
     await send(content);
 
-    expect(fetchMock).toHaveBeenCalled();
-    for (const call of fetchMock.mock.calls as unknown as [
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [target, init] = fetchMock.mock.calls[0] as unknown as [
       string,
       RequestInit,
-    ][]) {
-      expect(call[0]).toBe("https://hooks.example.com/r");
-      expect(call[1].redirect).toBe("manual");
-    }
-    expect(deliveries.every((d) => !d.ok)).toBe(true);
-    expect(deliveries.at(-1)?.responseStatus).toBe(302);
-    expect(deliveries.at(-1)?.responseExcerpt).toMatch(
-      /redirect not followed/i,
-    );
+    ];
+    expect(target).toBe("https://hooks.example.com/r");
+    expect(init.redirect).toBe("manual");
+    expect(deliveries).toHaveLength(1);
+    expect(deliveries[0].ok).toBe(false);
+    expect(deliveries[0].status).toBe("failed");
+    expect(deliveries[0].responseStatus).toBe(302);
+    expect(deliveries[0].responseExcerpt).toMatch(/redirect not followed/i);
     expect(
       deliveries.some((d) => d.responseExcerpt?.includes("secret body")),
     ).toBe(false);
-  }, 10_000);
+  });
 
   it("records a 2xx as delivered, with a bounded, control-free excerpt", async () => {
     const fetchMock = vi.fn(
