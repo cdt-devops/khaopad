@@ -9,7 +9,7 @@ import {
   type PageSeo,
 } from "$lib/seo";
 import { expandBlocks } from "$lib/server/content/blocks";
-import { trackView } from "$lib/server/analytics";
+import { trackView, trackVisitorSource } from "$lib/server/analytics";
 import { CONSENT_COOKIE, parseConsent } from "$lib/consent";
 import { commentsAllowedForArticle } from "$lib/server/comments";
 import type { Locale } from "$lib/server/content/types";
@@ -19,6 +19,7 @@ export const load: PageServerLoad = async ({
   locals,
   params,
   url,
+  request,
   cookies,
   platform,
 }) => {
@@ -150,6 +151,23 @@ export const load: PageServerLoad = async ({
       trackView(
         platform.env.DB,
         { path: url.pathname, kind: "article", refId: article.id },
+        consent,
+      ),
+    );
+    // Same consent gate; background() keeps the write alive past the
+    // response. The referrer is reduced to an origin and the utm_*
+    // values to bounded tokens inside trackVisitorSource — nothing
+    // here forwards a full referring URL.
+    background(
+      platform,
+      trackVisitorSource(
+        platform.env.DB,
+        {
+          path: url.pathname,
+          referrer: request.headers.get("referer"),
+          params: url.searchParams,
+          selfHost: url.hostname,
+        },
         consent,
       ),
     );

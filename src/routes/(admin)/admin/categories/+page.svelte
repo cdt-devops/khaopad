@@ -41,7 +41,7 @@
 
 	<div class="space-y-6">
 		{#if form?.error}
-			<div class="rounded-md bg-destructive/10 p-3 text-sm text-destructive">{form.error}</div>
+			<div role="alert" class="rounded-md bg-destructive/10 p-3 text-sm text-destructive">{form.error}</div>
 		{/if}
 
 		{#if createOpen && canManage}

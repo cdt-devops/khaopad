@@ -56,6 +56,7 @@
 			method="GET"
 			action={localePath(locale, '/blog')}
 			role="search"
+			aria-label={m.search_landmark_blog()}
 			class="mx-auto mt-10 flex max-w-md gap-2"
 		>
 			<input

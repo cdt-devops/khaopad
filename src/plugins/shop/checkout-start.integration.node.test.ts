@@ -337,6 +337,8 @@ describe("#158 — server-side shipping quotes", () => {
       subtotalSatang: 75000,
       totalWeightGrams: 900,
       itemCount: 3,
+      // Seeded variants keep the schema default requires_shipping = 1.
+      needsShipping: true,
     });
   });
 });

@@ -118,7 +118,7 @@
 				{/if}
 				{#if !collapsed}
 					<div
-						class="px-2 pb-1 pt-2 text-[10px] font-semibold uppercase tracking-wider text-sidebar-foreground/50"
+						class="px-2 pb-1 pt-2 text-xs font-semibold uppercase tracking-wider text-sidebar-foreground/75"
 					>
 						{group.title()}
 					</div>

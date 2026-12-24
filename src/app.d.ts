@@ -106,6 +106,34 @@ declare global {
          */
         RESEND_API_KEY?: string;
         RESEND_FROM?: string;
+        /**
+         * Shop: "true" lets a cart of `requiresShipping` goods check out
+         * without a shipping address (pickup-only stores). Default: an
+         * address is required whenever a line ships.
+         */
+        SHOP_SHIPPING_ADDRESS_OPTIONAL?: string;
+        /**
+         * Shop: hours an unpaid order may sit with no activity (creation
+         * or the last charge) before the sweep cancels it, releasing its
+         * stock hold and reserved discount use. Default 48; "0" disables.
+         */
+        SHOP_PENDING_ORDER_EXPIRY_HOURS?: string;
+        /**
+         * "off" disables the D1 rate limiter on the public shop endpoints
+         * (order lookup / email proofs, discount codes, checkout start and
+         * pay, back-in-stock). On by default.
+         */
+        SHOP_RATE_LIMITS?: string;
+        /**
+         * "off" makes back-in-stock signups single opt-in (no
+         * confirmation mail). Double opt-in by default.
+         */
+        SHOP_BIS_DOUBLE_OPT_IN?: string;
+        /**
+         * "on" enables abandoned-checkout recovery emails from the cron
+         * sweep. Off by default.
+         */
+        SHOP_ABANDONED_CART_EMAILS?: string;
         // ─── @khaopad/plugin-careers (optional) ────────────
         /**
          * Public ATS job feed URL (Tonbab People shape). Absent =

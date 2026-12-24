@@ -124,7 +124,7 @@
 
 	<div class="space-y-6">
 		{#if form?.error}
-			<div
+			<div role="alert"
 				class="rounded-md border border-red-300 bg-red-100 p-3 text-sm text-red-800 dark:border-red-500/40 dark:bg-red-500/15 dark:text-red-300"
 			>
 				{form.error}

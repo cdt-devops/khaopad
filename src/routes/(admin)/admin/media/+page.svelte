@@ -8,6 +8,12 @@
 	import { Button } from '$lib/components/ui';
 	import { PageShell, PageHeader } from '$lib/components/admin';
 	import type { MediaFolderRecord, MediaRecord } from '$lib/server/media/types';
+	import {
+		checkUpload,
+		formatMegabytes,
+		problemFromResponse,
+		type UploadProblem
+	} from '$lib/media/upload-check';
 
 	let {
 		data,
@@ -23,6 +29,31 @@
 
 	let uploading = $state(false);
 	let uploadError = $state<string | null>(null);
+	/** Polite status line for actions that otherwise give no feedback. */
+	let notice = $state<string | null>(null);
+	let noticeTimer: ReturnType<typeof setTimeout> | undefined;
+	function announce(text: string) {
+		notice = text;
+		clearTimeout(noticeTimer);
+		noticeTimer = setTimeout(() => (notice = null), 4000);
+	}
+
+	function describeProblem(
+		p: UploadProblem | { kind: 'server'; status: number; message: string | null }
+	): string {
+		if (p.kind === 'too_large') return m.cms_media_error_too_large({ max: formatMegabytes(p.maxBytes) });
+		if (p.kind === 'type') return m.cms_media_error_type();
+		return m.cms_media_error_server({ status: String(p.status) });
+	}
+
+	async function copyId(id: string) {
+		try {
+			await navigator.clipboard.writeText(id);
+			announce(m.cms_media_copied());
+		} catch {
+			announce(m.cms_media_copy_failed());
+		}
+	}
 	let fileInput = $state<HTMLInputElement | null>(null);
 	let altText = $state('');
 
@@ -61,10 +92,16 @@
 		if (!fileInput?.files || fileInput.files.length === 0) return;
 
 		uploadError = null;
+		const file = fileInput.files[0];
+		const problem = checkUpload(file);
+		if (problem) {
+			uploadError = describeProblem(problem);
+			return;
+		}
 		uploading = true;
 		try {
 			const body = new FormData();
-			body.append('file', fileInput.files[0]);
+			body.append('file', file);
 			if (altText.trim()) body.append('altText', altText.trim());
 			// When uploading from inside a specific folder view, drop new
 			// uploads into that folder. From "All" or root view, root.
@@ -72,14 +109,15 @@
 
 			const res = await fetch('/api/media', { method: 'POST', body });
 			if (!res.ok) {
-				const text = await res.text();
-				throw new Error(`Upload failed (${res.status}): ${text}`);
+				uploadError = describeProblem(problemFromResponse(res.status, await res.text()));
+				return;
 			}
 			if (fileInput) fileInput.value = '';
 			altText = '';
 			await invalidateAll();
-		} catch (err) {
-			uploadError = err instanceof Error ? err.message : String(err);
+			announce(m.cms_media_uploaded());
+		} catch {
+			uploadError = m.cms_media_error_network();
 		} finally {
 			uploading = false;
 		}
@@ -187,8 +225,9 @@
 			{/if}
 		{/if}
 		{#if uploadError}
-			<p class="text-sm text-destructive">{uploadError}</p>
+			<p role="alert" class="text-sm text-destructive">{uploadError}</p>
 		{/if}
+		<p role="status" aria-live="polite" class="text-sm text-muted-foreground empty:hidden">{notice ?? ''}</p>
 	</form>
 
 	<div class="grid lg:grid-cols-[220px_1fr] gap-6">
@@ -408,7 +447,7 @@
 										variant="ghost"
 										size="sm"
 										class="h-7 px-1.5 text-[10px] text-muted-foreground sm:h-7"
-										onclick={() => navigator.clipboard.writeText(item.id)}
+										onclick={() => copyId(item.id)}
 										title={item.id}
 									>
 										{m.cms_media_copy_id()}
@@ -418,8 +457,9 @@
 											method="POST"
 											action="?/delete"
 											use:enhance={() =>
-												async ({ update }) => {
+												async ({ result, update }) => {
 													await update();
+													if (result.type === 'success') announce(m.cms_media_deleted());
 												}}
 										>
 											<input type="hidden" name="id" value={item.id} />
