@@ -7,6 +7,7 @@
  * price/compare-at/SKU through one `?/save` action wired to the
  * shared SaveBar + DirtyState pattern (see ArticleForm.svelte).
  */
+import { background } from "$lib/server/background";
 import { error, fail, redirect } from "@sveltejs/kit";
 import { hasRole } from "$lib/server/auth/permissions";
 import { logAudit } from "$lib/server/audit";
@@ -187,10 +188,13 @@ export const actions: Actions = {
       title: titleEn,
       variantCount: variantUpdates.length,
     });
-    void dispatchEvent(locals.content, {
-      event: "product.updated",
-      payload: { id: params.id, change: "content" },
-    });
+    background(
+      platform,
+      dispatchEvent(locals.content, {
+        event: "product.updated",
+        payload: { id: params.id, change: "content" },
+      }),
+    );
     return { success: true, message: "Product saved" };
   },
 
@@ -218,10 +222,13 @@ export const actions: Actions = {
     });
     // #113: product.updated was registered at plugin boot but never
     // fired — emit on the write path (fire-and-forget).
-    void dispatchEvent(locals.content, {
-      event: "product.updated",
-      payload: { id: params.id, change: "status", status },
-    });
+    background(
+      platform,
+      dispatchEvent(locals.content, {
+        event: "product.updated",
+        payload: { id: params.id, change: "status", status },
+      }),
+    );
     return { success: true, message: `Status changed to ${status}` };
   },
 
@@ -250,7 +257,7 @@ export const actions: Actions = {
       // Fire-and-forget — restock mail is best-effort and must never
       // delay or fail the admin's stock adjustment.
       if (delta > 0) {
-        void notifyBackInStock(env, env.DB, variantId);
+        background(platform, notifyBackInStock(env, env.DB, variantId));
       }
       return {
         success: true,

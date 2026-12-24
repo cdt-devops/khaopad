@@ -81,7 +81,8 @@ export const shopCarts = sqliteTable(
     checkoutStartedAt: text("checkout_started_at"),
     // Multipurpose text column since v3.4:
     //   - `attribution:<articleId>` (v3.4 federation stash)
-    //   - `<discountId>:<code>` (v3.5 discount, after checkout-start)
+    //   - `<discountId>:<code>` (v3.5 discount, after checkout-start;
+    //     no longer written since 0038 — the order carries discount_id)
     //   - Plain code string (v3.5, right after POST /cart/discount but
     //     before checkout-start rewrites to the id:code form)
     // Real v3.5+ discount codes have their own tables — this column
@@ -142,7 +143,15 @@ export const shopInventoryReservations = sqliteTable(
     releaseReason: text("release_reason", {
       enum: ["committed", "released", "expired"],
     }),
+    // The order this hold was taken for (0035, v4.6.0). Set by
+    // checkout/start once the order exists; NULL for older holds. Lets
+    // markPaid tell a still-held unit from one whose hold already
+    // lapsed — the latter must not decrement `reserved` again.
+    orderId: text("order_id"),
   },
+  (t) => ({
+    orderIdx: index("shop_inventory_reservations_order_idx").on(t.orderId),
+  }),
 );
 
 // ─── Orders ─────────────────────────────────────────────────
@@ -250,11 +259,24 @@ export const shopOrders = sqliteTable(
     // idempotent at the DB layer.
     externalSource: text("external_source"),
     externalId: text("external_id"),
+    // ── Cart / discount link (0038) ──
+    // The cart this order was created from. markPaid flips exactly this
+    // cart to `ordered`; the partial UNIQUE index below means one cart
+    // can never yield two orders (a double-clicked Pay button). NULL on
+    // pre-0038 and external orders.
+    cartId: text("cart_id"),
+    // The discount applied at checkout. The redemption is reserved
+    // against it when the order is created and finalised at payment —
+    // the same way for every payment provider. NULL = no discount.
+    discountId: text("discount_id"),
   },
   (t) => ({
     externalUq: uniqueIndex("shop_orders_external_source_id_uq")
       .on(t.externalSource, t.externalId)
       .where(sql`${t.externalSource} IS NOT NULL`),
+    cartUq: uniqueIndex("shop_orders_cart_id_uq")
+      .on(t.cartId)
+      .where(sql`${t.cartId} IS NOT NULL`),
   }),
 );
 

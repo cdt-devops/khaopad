@@ -5,7 +5,7 @@ import type { ContentProvider, PageRecord } from "./types";
  * in source so the CMS can seed them with no filesystem access at
  * Worker runtime (R2 / KV would be overkill for a few KB).
  *
- * The on-disk versions in `static/legal-templates/*.md` are the
+ * The on-disk versions in `docs/legal-templates/*.md` are the
  * canonical reference; this module is a copy that's served from
  * runtime memory. Keep them in sync when editing.
  */

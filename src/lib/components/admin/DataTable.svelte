@@ -150,7 +150,7 @@
 									class={cn(
 										'-mx-1 inline-flex items-center gap-1 rounded px-1 py-0.5 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
 										col.align === 'right' && 'flex-row-reverse',
-										!isActive && 'text-muted-foreground'
+										!isActive && 'text-foreground/75'
 									)}
 								>
 									{col.header}

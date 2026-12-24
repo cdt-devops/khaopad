@@ -1,8 +1,14 @@
 import Database from "better-sqlite3";
 import { readFileSync, readdirSync } from "node:fs";
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { POST as beamWebhookPOST } from "../../routes/api/shop/webhook/beam/+server";
 import { POST as stripeWebhookPOST } from "../../routes/api/shop/webhook/stripe/+server";
+import { GET as orderStatusGET } from "../../routes/api/shop/order/[orderNumber]/status/+server";
+import {
+  CHECK_INTERVAL_MS,
+  reconcilePendingBeamOrders,
+  SWEEP_LOOKBACK_MS,
+} from "./beam-reconcile.server";
 import { actions as adminOrderActions } from "../../routes/(admin)/admin/shop/orders/[id]/+page.server";
 import { resolveProviderForMethod } from "./beam-config.server";
 import { registerPaymentProvider } from "./payment";
@@ -958,5 +964,371 @@ describe("admin refund action consumes provider capabilities", () => {
     };
     expect(result.success).toBe(true);
     expect(adjustmentRows("ord-1")[0].amount_satang).toBe(-10000);
+  });
+});
+
+// ─── v4.6.0: Beam payment webhooks (bactrack.in.th findings) ──
+
+describe("Beam payment webhooks (v4.6.0)", () => {
+  const pending = (id: string, providerChargeId: string | null = null) =>
+    seedOrder(id, {
+      orderNumber: `KP-2026-${id}`,
+      status: "pending",
+      financialStatus: "pending",
+      providerChargeId,
+      totalSatang: 25000,
+    });
+
+  const purchaseEvents = () =>
+    (
+      sqlite
+        .prepare(`SELECT count(*) AS n FROM events WHERE name = 'purchase'`)
+        .get() as { n: number }
+    ).n;
+
+  it("a failed charge leaves the order payable, and a later success settles it", async () => {
+    pending("f1", "ch_first");
+    const failed = JSON.stringify({
+      chargeId: "ch_first",
+      referenceId: "KP-2026-f1",
+      status: "FAILED",
+      failureCode: "card_declined",
+    });
+    expect((await postBeamWebhook(failed, "charge.failed")).status).toBe(200);
+    // Before v4.6.0 this cancelled the order — and markPaid then ignored
+    // the retry's payment: customer charged, order cancelled.
+    expect(orderRow("f1").status).toBe("pending");
+
+    const ok = JSON.stringify({
+      chargeId: "ch_retry",
+      referenceId: "KP-2026-f1",
+      status: "SUCCEEDED",
+      amount: 25000,
+      currency: "THB",
+    });
+    expect((await postBeamWebhook(ok, "charge.succeeded")).status).toBe(200);
+    expect(orderRow("f1")).toMatchObject({
+      status: "paid",
+      provider_charge_id: "ch_retry",
+    });
+  });
+
+  it("payment_link.paid (card / hosted page) settles the order", async () => {
+    pending("l1", "plink_1");
+    const body = JSON.stringify({
+      paymentLinkId: "plink_1",
+      status: "PAID",
+      order: { netAmount: 25000, currency: "THB", referenceId: "KP-2026-l1" },
+    });
+    expect((await postBeamWebhook(body, "payment_link.paid")).status).toBe(200);
+    // No charge id on this event — the stored link id is kept.
+    expect(orderRow("l1")).toMatchObject({
+      status: "paid",
+      provider_charge_id: "plink_1",
+    });
+  });
+
+  it("refuses to settle when the paid amount differs from the order total", async () => {
+    pending("a1");
+    const body = JSON.stringify({
+      chargeId: "ch_a1",
+      referenceId: "KP-2026-a1",
+      status: "SUCCEEDED",
+      amount: 100,
+    });
+    const res = await postBeamWebhook(body, "charge.succeeded");
+    // 200 so Beam stops retrying a payload that can never match.
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ settled: false });
+    expect(orderRow("a1").status).toBe("pending");
+  });
+
+  it("a redelivered success records one purchase event, not two", async () => {
+    pending("d1");
+    const body = JSON.stringify({
+      chargeId: "ch_d1",
+      referenceId: "KP-2026-d1",
+      status: "SUCCEEDED",
+      amount: 25000,
+    });
+    const before = purchaseEvents();
+    await postBeamWebhook(body, "charge.succeeded");
+    await postBeamWebhook(body, "charge.succeeded");
+    expect(orderRow("d1").status).toBe("paid");
+    expect(purchaseEvents() - before).toBe(1);
+  });
+});
+
+// ─── v4.6.0: confirm payment by asking Beam (#218) ──────────
+
+describe("status check and sweep reconcile with Beam (#218)", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  /** Beam's GET /charges/{id}: a fixed reply, every call recorded. */
+  function beamCharge(body: Record<string, unknown>) {
+    const spy = vi.fn(async (_url: string) => ({
+      ok: true,
+      status: 200,
+      json: async () => body,
+      text: async () => JSON.stringify(body),
+    }));
+    vi.stubGlobal("fetch", spy);
+    return spy;
+  }
+
+  const pending = (id: string) =>
+    seedOrder(id, {
+      orderNumber: `KP-2026-${id}`,
+      status: "pending",
+      financialStatus: "pending",
+      providerChargeId: `ch_${id}`,
+      totalSatang: 25000,
+    });
+
+  const noCookies = {
+    get: () => undefined,
+    set: () => {},
+  } as unknown as import("@sveltejs/kit").Cookies;
+
+  async function poll(orderNumber: string, email?: string) {
+    const url = new URL(
+      `http://localhost/api/shop/order/${orderNumber}/status`,
+    );
+    const res = await orderStatusGET({
+      params: { orderNumber },
+      platform: { env: paymentsEnv() },
+      locals: { content: contentStub, user: null },
+      url,
+      request: new Request(url, {
+        headers: email ? { "x-order-email": email } : {},
+      }),
+      cookies: noCookies,
+    } as unknown as Parameters<typeof orderStatusGET>[0]);
+    return (await res.json()) as {
+      ok: boolean;
+      status?: string;
+      charge?: string;
+    };
+  }
+
+  const succeeded = (id: string, amount = 25000) => ({
+    chargeId: `ch_${id}`,
+    status: "SUCCEEDED",
+    amount,
+    referenceId: `KP-2026-${id}`,
+  });
+
+  it("settles a paid order for a viewer — no webhook needed", async () => {
+    pending("r1");
+    const spy = beamCharge(succeeded("r1"));
+    expect(await poll("KP-2026-r1", "buyer@example.com")).toEqual({
+      ok: true,
+      status: "paid",
+    });
+    expect(String(spy.mock.calls[0][0])).toMatch(/\/api\/v1\/charges\/ch_r1$/);
+    expect(orderRow("r1").status).toBe("paid");
+  });
+
+  it("a stranger polling gets the stored status and causes no Beam call", async () => {
+    pending("r2");
+    const spy = beamCharge(succeeded("r2"));
+    expect(await poll("KP-2026-r2")).toEqual({ ok: true, status: "pending" });
+    expect(await poll("KP-2026-r2", "someone@else.com")).toEqual({
+      ok: true,
+      status: "pending",
+    });
+    expect(spy).not.toHaveBeenCalled();
+    expect(orderRow("r2").status).toBe("pending");
+  });
+
+  it("reports a failed charge without cancelling the order", async () => {
+    pending("r3");
+    beamCharge({ chargeId: "ch_r3", status: "FAILED" });
+    expect(await poll("KP-2026-r3", "buyer@example.com")).toEqual({
+      ok: true,
+      status: "pending",
+      charge: "failed",
+    });
+    expect(orderRow("r3").status).toBe("pending");
+  });
+
+  it("refuses to settle when Beam's amount doesn't match the order", async () => {
+    pending("r4");
+    beamCharge(succeeded("r4", 100));
+    expect((await poll("KP-2026-r4", "buyer@example.com")).status).toBe(
+      "pending",
+    );
+    expect(orderRow("r4").status).toBe("pending");
+  });
+
+  it("asks Beam at most once per order per interval", async () => {
+    pending("r5");
+    const spy = beamCharge({ chargeId: "ch_r5", status: "PENDING" });
+    await poll("KP-2026-r5", "buyer@example.com");
+    await poll("KP-2026-r5", "buyer@example.com");
+    await poll("KP-2026-r5", "buyer@example.com");
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(CHECK_INTERVAL_MS).toBeGreaterThanOrEqual(5000);
+  });
+
+  it("the sweep settles recent pending orders and skips old ones", async () => {
+    pending("s1");
+    pending("s2");
+    sqlite
+      .prepare(`UPDATE shop_orders SET created_at = ? WHERE id = 's2'`)
+      .run(
+        new Date(Date.parse(NOW) - SWEEP_LOOKBACK_MS - 60_000).toISOString(),
+      );
+    const spy = vi.fn(async (url: string) => {
+      const id = String(url).split("/").pop()!.replace("ch_", "");
+      const body = succeeded(id);
+      return {
+        ok: true,
+        status: 200,
+        json: async () => body,
+        text: async () => "",
+      };
+    });
+    vi.stubGlobal("fetch", spy);
+    const url = new URL("http://localhost/api/shop/cron/sweep");
+    const result = await reconcilePendingBeamOrders(
+      {
+        env: paymentsEnv() as unknown as App.Platform["env"],
+        content: contentStub,
+        url,
+        request: new Request(url),
+      },
+      new Date(NOW),
+    );
+    expect(result).toEqual({ checked: 1, settled: 1 });
+    expect(orderRow("s1").status).toBe("paid");
+    expect(orderRow("s2").status).toBe("pending");
+  });
+});
+
+// ─── Stripe settlement checks (parity with Beam) ────────────
+
+describe("Stripe checkout.session.completed is checked like Beam's", () => {
+  const purchaseEvents = () =>
+    (
+      sqlite
+        .prepare(`SELECT count(*) AS n FROM events WHERE name = 'purchase'`)
+        .get() as { n: number }
+    ).n;
+  const session = (over: Record<string, unknown> = {}) =>
+    JSON.stringify({
+      id: `evt_${Math.random().toString(36).slice(2)}`,
+      type: "checkout.session.completed",
+      data: {
+        object: {
+          id: "cs_chk_1",
+          payment_intent: "pi_chk_1",
+          client_reference_id: "KP-2026-chk1",
+          amount_total: 25000,
+          payment_status: "paid",
+          ...over,
+        },
+      },
+    });
+  const pending = () =>
+    seedOrder("chk1", {
+      status: "pending",
+      financialStatus: "pending",
+      providerName: "stripe",
+      providerChargeId: "cs_chk_1",
+    });
+
+  it("refuses to settle a session whose amount differs from the order total", async () => {
+    pending();
+    const res = await postStripeWebhook(session({ amount_total: 100 }));
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ settled: false });
+    expect(orderRow("chk1").financial_status).toBe("pending");
+  });
+
+  it("refuses a session that names a different order", async () => {
+    pending();
+    await postStripeWebhook(
+      session({ client_reference_id: "KP-2026-someone-else" }),
+    );
+    expect(orderRow("chk1").financial_status).toBe("pending");
+  });
+
+  it("a redelivered completion records one purchase event, not two", async () => {
+    pending();
+    const before = purchaseEvents();
+    await postStripeWebhook(session());
+    await postStripeWebhook(session());
+    expect(orderRow("chk1").financial_status).toBe("paid");
+    expect(purchaseEvents() - before).toBe(1);
+  });
+
+  it("records the discount use for a card payment (markPaid finalises it)", async () => {
+    pending();
+    sqlite
+      .prepare(
+        `INSERT INTO shop_discount_codes
+           (id, code, kind, value_satang, max_redemptions, active, created_at, updated_at)
+         VALUES ('d-once', 'ONCE', 'fixed_satang', 1000, 1, 1, ?, ?)`,
+      )
+      .run(NOW, NOW);
+    sqlite
+      .prepare(
+        `UPDATE shop_orders SET discount_id = 'd-once', discount_satang = 1000 WHERE id = 'chk1'`,
+      )
+      .run();
+    await postStripeWebhook(session());
+    expect(
+      sqlite
+        .prepare(
+          `SELECT order_id, status FROM shop_discount_redemptions WHERE discount_id = 'd-once'`,
+        )
+        .all(),
+    ).toEqual([{ order_id: "chk1", status: "redeemed" }]);
+  });
+});
+
+// ─── Admin refund idempotency ───────────────────────────────
+
+describe("admin refund action is idempotent BEFORE the provider is called", () => {
+  it("a resubmitted form refunds once and forwards the key to the provider", async () => {
+    const calls: Array<{ amount: number; idempotencyKey?: string }> = [];
+    registerPaymentProvider({
+      name: "countpay",
+      capabilities: { partialRefunds: true },
+      createCharge: async () => ({ ok: true, providerChargeId: "x" }),
+      refund: async (input) => {
+        calls.push({
+          amount: Number(input.amount),
+          idempotencyKey: input.idempotencyKey,
+        });
+        return { ok: true, providerRefundId: `rf_${calls.length}` };
+      },
+      verifyWebhook: () => ({ ok: false, code: "NOPE", message: "unused" }),
+    });
+    seedOrder("ord-r", { providerName: "countpay", totalSatang: 100000 });
+
+    const submit = () => {
+      const fd = new FormData();
+      fd.set("amount", "100");
+      fd.set("kind", "refund_partial");
+      fd.set("idempotencyKey", "form-nonce-7");
+      const url = new URL("http://localhost/admin/shop/orders/ord-r");
+      return adminOrderActions.refund({
+        request: new Request(url, { method: "POST", body: fd }),
+        url,
+        params: { id: "ord-r" },
+        platform: { env: paymentsEnv() },
+        locals: {
+          user: { id: "admin-1", email: "admin@example.com", role: "admin" },
+          content: contentStub,
+        },
+      } as unknown as Parameters<typeof adminOrderActions.refund>[0]);
+    };
+
+    expect(await submit()).toMatchObject({ success: true });
+    expect(await submit()).toMatchObject({ success: true });
+    expect(calls).toEqual([{ amount: 10000, idempotencyKey: "form-nonce-7" }]);
+    expect(adjustmentRows("ord-r")).toHaveLength(1);
   });
 });

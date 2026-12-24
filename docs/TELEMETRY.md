@@ -26,7 +26,7 @@ Exactly these fields, and nothing else. The list is pinned by a test (`telemetry
 | ------------------ | ------------------------ | ----------------------------------------------------------------------------------------------------------------------- |
 | `payloadVersion`   | `"1"`                    | Schema version, so the collector can read old pings after a change.                                                     |
 | `installId`        | `"V1StGXR8_Z5jdHi6B-my"` | A random id identifying **an install**. See below — this is the field that matters.                                     |
-| `engineVersion`    | `"4.4.0"`                | Which release you are on. Answers "can we drop support for 3.x yet?"                                                    |
+| `engineVersion`    | `"4.5.0"`                | Which release you are on. Answers "can we drop support for 3.x yet?"                                                    |
 | `contractVersion`  | `"1.0.0"`                | Theme-contract version, for the same reason.                                                                            |
 | `runtime`          | `"cloudflare-workers"`   | A fixed label. Not a version, not a path, not a hostname.                                                               |
 | `plugins`          | `["shop"]`               | Which **optional** plugins are switched on. Engine-defined slugs only — never your own plugin names, never your config. |
@@ -42,7 +42,7 @@ A complete ping is about 250 bytes:
 {
   "payloadVersion": "1",
   "installId": "V1StGXR8_Z5jdHi6B-my",
-  "engineVersion": "4.4.0",
+  "engineVersion": "4.5.0",
   "contractVersion": "1.0.0",
   "runtime": "cloudflare-workers",
   "plugins": ["shop"],
@@ -80,7 +80,7 @@ It identifies an install, not a person and not a domain. It exists so that a tho
 
 ## When it is sent
 
-From the **weekly cron tick only** — `/api/telemetry/cron`, guarded by `CRON_SECRET` like the shop sweep.
+From the **weekly cron tick only** — `/api/telemetry/cron`, guarded by `CRON_SECRET` like the shop sweep. The Worker has no `scheduled` handler, so the tick comes from an external scheduler that sends the secret in the `X-Cron-Secret` header (see the cron notes in `wrangler.toml`). `CRON_SECRET` is a secret: set it with `wrangler secret put CRON_SECRET --env <env>`, not in `[vars]`.
 
 Never from a page render, an admin action, a build, or a deploy. No visitor and no editor ever waits on it, and a slow or dead collector cannot surface as a slow site. The request has a hard 3-second timeout and every failure path is swallowed: if telemetry breaks, the outcome is that no data was collected, never an error page.
 

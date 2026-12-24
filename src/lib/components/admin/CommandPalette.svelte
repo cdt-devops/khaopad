@@ -194,7 +194,11 @@
 		if (activeIndex >= rows.length) activeIndex = Math.max(0, rows.length - 1);
 	});
 
+	/** Element focused before the palette opened; focus returns there. */
+	let returnFocus: HTMLElement | null = null;
+
 	async function show() {
+		returnFocus = document.activeElement as HTMLElement | null;
 		open = true;
 		query = '';
 		activeIndex = 0;
@@ -203,12 +207,19 @@
 		inputEl?.focus();
 	}
 
-	function hide() {
+	function hide(restoreFocus = true) {
 		open = false;
+		// Without this, closing dropped focus to <body> and a writer lost
+		// their caret in the editor.
+		if (restoreFocus && returnFocus?.isConnected) {
+			const target = returnFocus;
+			queueMicrotask(() => target.focus());
+		}
+		returnFocus = null;
 	}
 
 	function select(row: Row) {
-		hide();
+		hide(false);
 		// Nav `href` comes from the nav registry, where it is already a
 		// typed `Pathname` produced by SvelteKit; content hit hrefs are
 		// built with resolve() above. Resolving again here would
@@ -219,6 +230,9 @@
 	onMount(() => {
 		const onKey = (event: KeyboardEvent) => {
 			if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+				// A focused widget that already handled ⌘K (the markdown
+				// editor inserts a link) wins; don't also open the palette.
+				if (event.defaultPrevented) return;
 				event.preventDefault();
 				if (open) hide();
 				else show();
@@ -251,7 +265,7 @@
 		screen-reader users, and this needs a real focusable escape hatch.
 	-->
 	<div class="fixed inset-0 z-50 flex items-start justify-center bg-black/40 p-4 pt-[10vh]">
-		<button type="button" class="absolute inset-0 cursor-default" aria-label="Close" onclick={hide}
+		<button type="button" class="absolute inset-0 cursor-default" aria-label={m.admin_close()} onclick={() => hide()}
 		></button>
 
 		<div

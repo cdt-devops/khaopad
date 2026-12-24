@@ -1,12 +1,13 @@
 import { redirect, error } from "@sveltejs/kit";
 import { drizzle } from "drizzle-orm/d1";
-import { and, desc, eq, gte, ne, sql } from "drizzle-orm";
+import { and, desc, eq, gte, sql } from "drizzle-orm";
 import * as schema from "$lib/server/content/schema";
 import { canManageUsers, hasRole } from "$lib/server/auth/permissions";
 import { AnalyticsService } from "$lib/server/analytics";
 import { isPluginEnabled } from "$lib/plugins/optional";
 import { getEnabledPlugins } from "$lib/server/plugins/enabled";
 import { shopOrders } from "$plugins/shop/schema-cart";
+import { collectedOrderTotals } from "$plugins/shop/finance-report";
 import {
   shopInventoryItems,
   shopInventoryLevels,
@@ -52,8 +53,9 @@ type ShopSection = {
  * site that doesn't sell anything gets no empty commerce section.
  *
  * "Today" is the UTC calendar day: createdAt ISO strings compare
- * lexically, and 'YYYY-MM-DDT…' > 'YYYY-MM-DD'. Cancelled orders are
- * excluded from both counts and revenue.
+ * lexically, and 'YYYY-MM-DDT…' > 'YYYY-MM-DD'. Counts and revenue cover
+ * orders that collected money only (net of their refunds) — never
+ * pending or cancelled ones.
  */
 async function loadShopSection(
   d1: D1Database,
@@ -64,17 +66,11 @@ async function loadShopSection(
   const weekStart = new Date(
     now.getTime() - 7 * 24 * 60 * 60 * 1000,
   ).toISOString();
-  const notCancelled = ne(shopOrders.status, "cancelled");
-
-  const aggregate = (cutoff: string) =>
-    db
-      .select({
-        orders: sql<number>`count(*)`,
-        revenueSatang: sql<number>`coalesce(sum(${shopOrders.totalSatang}), 0)`,
-      })
-      .from(shopOrders)
-      .where(and(gte(shopOrders.createdAt, cutoff), notCancelled))
-      .get();
+  // Revenue is money actually collected — the finance report's rule
+  // (collectedOrderTotals): paid orders only, net of their refunds.
+  // Pending orders are not revenue: anyone can create one from the
+  // storefront without paying.
+  const aggregate = (cutoff: string) => collectedOrderTotals(d1, cutoff);
 
   const available = sql<number>`${shopInventoryLevels.onHand} - ${shopInventoryLevels.reserved}`;
 

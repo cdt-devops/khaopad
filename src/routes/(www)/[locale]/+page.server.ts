@@ -1,3 +1,4 @@
+import { background } from "$lib/server/background";
 import { error } from "@sveltejs/kit";
 import type { PageServerLoad } from "./$types";
 import { SUPPORTED_LOCALES } from "$lib/i18n";
@@ -8,12 +9,16 @@ import {
   websiteJsonLd,
   type PageSeo,
 } from "$lib/seo";
-import { trackView } from "$lib/server/analytics";
+import { trackView, trackVisitorSource } from "$lib/server/analytics";
 import { CONSENT_COOKIE, parseConsent } from "$lib/consent";
+import "$lib/server/deployment-entry";
+import { runHomeLoader } from "$lib/server/home-loader";
+import { mergeHomeSeo, splitHomeSeoOverrides } from "$lib/server/home-seo";
 
 export const load: PageServerLoad = async ({
   params,
   url,
+  request,
   locals,
   cookies,
   platform,
@@ -23,7 +28,7 @@ export const load: PageServerLoad = async ({
   }
   const locale = params.locale as Locale;
   const settings = await locals.content.getSettings().catch(() => null);
-  const origin = resolveOrigin(url, settings?.cdnBaseUrl);
+  const origin = resolveOrigin(url, platform?.env?.PUBLIC_SITE_URL);
   const canonical = canonicalUrl(origin, `/${locale}`);
   const alternates: Partial<Record<Locale, string>> = {};
   for (const l of SUPPORTED_LOCALES) {
@@ -48,10 +53,26 @@ export const load: PageServerLoad = async ({
 
   if (platform?.env?.DB) {
     const consent = parseConsent(cookies.get(CONSENT_COOKIE));
-    void trackView(
-      platform.env.DB,
-      { path: url.pathname, kind: "home" },
-      consent,
+    background(
+      platform,
+      trackView(platform.env.DB, { path: url.pathname, kind: "home" }, consent),
+    );
+    // Same consent gate; background() keeps the write alive past the
+    // response. The referrer is reduced to an origin and the utm_*
+    // values to bounded tokens inside trackVisitorSource — nothing
+    // here forwards a full referring URL.
+    background(
+      platform,
+      trackVisitorSource(
+        platform.env.DB,
+        {
+          path: url.pathname,
+          referrer: request.headers.get("referer"),
+          params: url.searchParams,
+          selfHost: url.hostname,
+        },
+        consent,
+      ),
     );
   }
 
@@ -65,9 +86,29 @@ export const load: PageServerLoad = async ({
     | Partial<Record<Locale, string>>
     | undefined;
 
-  return {
+  // Deployment-owned data (setHomeLoader) — namespaced under `deployment`
+  // and spread FIRST so it can never overwrite an engine key. Absent when no
+  // loader is registered; null when it failed. See $lib/server/home-loader.
+  const deployment = await runHomeLoader({
     locale,
-    seo,
+    url,
+    platform,
+    locals,
+    cookies,
+  });
+
+  // Reserved `seoOverrides` key from the loader result: stripped from
+  // `deployment` and merged over the engine seo (title/description/image/
+  // jsonLd only — canonical/alternates/locale stay engine-owned).
+  const { rest, overrides } = splitHomeSeoOverrides(deployment.deployment);
+  if ("deployment" in deployment && rest !== undefined) {
+    deployment.deployment = rest;
+  }
+
+  return {
+    ...deployment,
+    locale,
+    seo: mergeHomeSeo(seo, overrides),
     hero: {
       title: heroTitle?.[locale] ?? heroTitle?.en ?? null,
       subtitle: heroSubtitle?.[locale] ?? heroSubtitle?.en ?? null,

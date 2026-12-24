@@ -21,6 +21,14 @@ import { ensureCartSession } from "$plugins/shop/cart-cookie";
 import { validateDiscount } from "$plugins/shop/discount-service";
 import { shopCarts } from "$plugins/shop/schema-cart";
 import { requireSameOrigin } from "$lib/server/http/same-origin";
+import {
+  RATE_LIMITED_BODY,
+  SHOP_RATE_LIMITS,
+  clientIp,
+  hitRateLimit,
+  isRateLimited,
+  shopRateLimitsEnabled,
+} from "$lib/server/shop/rate-limit";
 import type { RequestHandler } from "./$types";
 
 export const POST: RequestHandler = async ({
@@ -52,11 +60,24 @@ export const POST: RequestHandler = async ({
     return json({ ok: false, code: "CODE_TOO_LONG" }, { status: 400 });
   }
 
+  // Rejected codes are counted per client: past the limit every code is
+  // refused (even a valid one) until the window passes, so the distinct
+  // NOT_FOUND / EXPIRED / MAX_* answers cannot be used to sweep the code
+  // space.
+  const limitOn = shopRateLimitsEnabled(env);
+  const ip = clientIp(request);
+  if (
+    limitOn &&
+    (await isRateLimited(env.DB, SHOP_RATE_LIMITS.discountFailures, ip))
+  ) {
+    return json(RATE_LIMITED_BODY, { status: 429 });
+  }
+
   const sessionId = ensureCartSession(cookies);
   const cartSvc = new CartService(env.DB);
   const cart = await cartSvc.ensureCart({
     sessionId,
-    userId: locals.user?.id,
+    userId: locals.user?.id ?? null,
   });
   const items = await cartSvc.listCartItems(cart.id);
   const subtotal = items.reduce(
@@ -73,6 +94,9 @@ export const POST: RequestHandler = async ({
   });
 
   if (!outcome.ok) {
+    if (limitOn) {
+      await hitRateLimit(env.DB, SHOP_RATE_LIMITS.discountFailures, ip);
+    }
     return json(
       { ok: false, code: outcome.reason, message: outcome.message },
       { status: 400 },
@@ -121,7 +145,7 @@ export const DELETE: RequestHandler = async ({
   const cartSvc = new CartService(env.DB);
   const cart = await cartSvc.ensureCart({
     sessionId,
-    userId: locals.user?.id,
+    userId: locals.user?.id ?? null,
   });
   // Only clear real codes — preserve v3.4 attribution stashes so
   // per-article purchase attribution survives a customer changing

@@ -19,12 +19,12 @@ import {
   type CollectionDef,
 } from "../query/registry";
 import type { EntryRow, FindQuery, FindResult } from "../query/types";
-import { toCollectionDef } from "./adapter";
+import { attachInverseRelations, toCollectionDef } from "./adapter";
 import { RegistryService } from "./service";
 
 export { RegistryService } from "./service";
 export { PromotionService, MAX_PROMOTED_FIELDS } from "./promote";
-export { toCollectionDef } from "./adapter";
+export { toCollectionDef, attachInverseRelations } from "./adapter";
 export {
   RegistryError,
   assertValidApiId,
@@ -45,6 +45,17 @@ export type {
 export interface RegistryQuery {
   /** Every queryable collection apiId, built-in and registry. */
   listCollections(): Promise<string[]>;
+  /**
+   * Query a collection. `filters` take a bare value (= `$eq`) or an
+   * operator object (`{ status: { $eq: "published" } }`, `$ne`, `$lt`,
+   * `$lte`, `$gt`, `$gte`, `$in`, `$notIn`, `$contains`, `$null`,
+   * `$notNull`). An unknown operator or a non-filterable field THROWS
+   * a QueryError — a filter is never silently ignored (#203).
+   *
+   * @returns Entries with their fields FLATTENED onto the entry:
+   *   read `entry.name`, not `entry.data.name`. Storage (`data_json`)
+   *   and fixture files nest fields under `data`; reads do not.
+   */
   find(collection: string, query?: FindQuery): Promise<FindResult>;
   findOne(
     collection: string,
@@ -112,6 +123,8 @@ export function createRegistryQuery(env: App.Platform["env"]): RegistryQuery {
             roots.set(collection.apiId, def);
           }
         }
+        // Inverse edges need every def to exist first.
+        attachInverseRelations(all, collections);
         return { all, roots };
       });
     }

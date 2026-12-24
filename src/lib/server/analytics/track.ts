@@ -23,7 +23,14 @@ import type {
 } from "$lib/analytics/events";
 
 /**
- * Type-safe server track. TypeScript enforces `properties` matches
+ * Session id recorded for a visitor without a cart cookie. Neither the
+ * page_view hook nor the browser beacon mints an identifier cookie for
+ * analytics (that would need consent), so such events share this id.
+ */
+export const ANONYMOUS_SESSION_ID = "anonymous";
+
+/**
+ * Type-safe server track.TypeScript enforces `properties` matches
  * the named event's contract — a `track("purchase", {})` call fails
  * at compile time because `orderId`/`orderNumber`/etc. are required.
  */

@@ -1,6 +1,6 @@
 # The Engine↔Theme Contract
 
-**Version: 1.0.0** (`THEME_CONTRACT_VERSION` in `src/lib/theme-contract.ts` — that constant, not this file, is authoritative)
+**Version: 1.2.0** (`THEME_CONTRACT_VERSION` in `src/lib/theme-contract.ts` — that constant, not this file, is authoritative)
 
 Khao Pad splits every install into two layers:
 
@@ -36,6 +36,125 @@ A MAJOR bump means every registered theme must be re-checked against the new sur
 The props types' field lists are part of the contract (guard-pinned). Partial registration is supported — override one slot, keep the defaults for the rest.
 
 Not overridable, deliberately: SEO tags, the cookie banner, the analytics beacon, the theme-token style. A theme cannot accidentally drop consent handling or canonical URLs.
+
+#### Home data loader — `$lib/server/home-loader.ts` (since 1.1.0)
+
+`setChrome({ home })` replaces the homepage _markup_; `setHomeLoader(fn)` supplies its _data_, so a CMS-driven home (hero slides, logo walls, sections from a registry `single`) is server-rendered without editing the engine route.
+
+```ts
+type HomeLoaderContext = {
+  locale: string;
+  url: URL;
+  platform: App.Platform | undefined;
+  locals: App.Locals; // locals.content = engine content provider
+  cookies: Cookies;
+};
+type HomeLoader = (
+  ctx: HomeLoaderContext,
+) => Promise<Record<string, unknown>> | Record<string, unknown>;
+```
+
+- **Registration is server-only.** The loader reads the CMS, which is server code, so it cannot be registered from `registrations.ts` (that file is in the client bundle). Create `src/lib/deployment/home-loader.server.ts` and call `setHomeLoader` there; the engine loads it automatically (`$lib/server/deployment-entry`). Only the loader's _return value_ reaches the client, as page data.
+- **Namespaced.** The result appears as `data.deployment` on `HomePageProps`. It can never overwrite engine keys (`locale`, `seo`, `hero`, …). SEO stays engine-owned.
+- **Failure degrades, not 500s.** If the loader throws or rejects, the error is logged (`[home-loader] …`) and `data.deployment` is `null`; the page still renders. A home component must handle `null` (fall back to static copy).
+- **No loader registered:** the `deployment` key is absent and the load's shape is unchanged.
+
+```ts
+// src/lib/deployment/home-loader.server.ts
+import { setHomeLoader } from "$lib/server/home-loader";
+import { createRegistryQuery } from "$lib/server/content/registry";
+
+setHomeLoader(async ({ platform, locale }) => {
+  const registry = createRegistryQuery(platform!.env);
+  const home = await registry.findCached("home_page", { locale }); // your single
+  return { home };
+});
+```
+
+```svelte
+<!-- src/lib/deployment/Home.svelte, registered via setChrome({ home: Home }) -->
+<script lang="ts">
+  import type { HomePageProps } from "$lib/components/www/chrome";
+  let { data }: HomePageProps = $props();
+  const home = $derived((data.deployment as { home?: { slides?: unknown[] } } | null)?.home);
+</script>
+{#if home}...{:else}<!-- static fallback -->{/if}
+```
+
+(Adjust the `findCached` arguments to your registry's actual signature.)
+
+#### Home SEO overrides — reserved `seoOverrides` key (since 1.2.0)
+
+The engine home `seo` is engine-owned, but a CMS-driven home usually needs its own meta description / OG image. The home loader may return a reserved key `seoOverrides` (`Partial<Pick<PageSeo, "title" | "description" | "image" | "ogType" | "jsonLd">>`). It is stripped from `data.deployment` and merged over the engine seo:
+
+- `title`, `description`, `image`: a non-empty string replaces the engine value; empty / non-string is ignored.
+- `ogType`: one of `website | article | product`.
+- `jsonLd`: **appended** after the engine's WebSite entry.
+- `canonical`, `alternates`, `locale`, `robots` and any other key are ignored — a deployment cannot break hreflang/canonical.
+- A throwing loader yields no overrides (engine seo unchanged). No `seoOverrides`: unchanged.
+
+```ts
+setHomeLoader(async ({ platform, locale }) => {
+  const home = await loadHome(platform!.env, locale);
+  return {
+    home,
+    seoOverrides: { description: home.metaDescription, image: home.ogImage },
+  };
+});
+```
+
+#### Sitemap source — `$lib/server/sitemap-source.ts` (since 1.2.0)
+
+`setSitemapSource(fn)` appends deployment-owned URLs (e.g. `/{locale}/brands/[slug]`) to each per-locale child sitemap `/sitemap-{locale}.xml` (the `/sitemap.xml` index is unchanged).
+
+```ts
+type SitemapSourceEntry = {
+  path: string; // site-relative, starts with "/"
+  lastmod?: string;
+  changefreq?:
+    | "always"
+    | "hourly"
+    | "daily"
+    | "weekly"
+    | "monthly"
+    | "yearly"
+    | "never";
+  priority?: number;
+  alternates?: Partial<Record<Locale, string>>; // locale -> path or absolute URL; emitted as xhtml:link hreflang
+};
+type SitemapSourceContext = {
+  locale: Locale;
+  origin: string;
+  platform: App.Platform | undefined;
+  locals: App.Locals;
+};
+type SitemapSource = (
+  ctx: SitemapSourceContext,
+) => Promise<SitemapSourceEntry[]> | SitemapSourceEntry[];
+```
+
+- Register from `src/lib/deployment/sitemap-source.server.ts` (auto-loaded by `$lib/server/deployment-entry`), server-only like the home loader.
+- Called once per child-sitemap request with that locale. URLs are made absolute from `origin` (honours `PUBLIC_SITE_URL`); the route's existing `Cache-Control` applies.
+- A throwing source (or non-array result) is logged (`[sitemap-source] …`) and contributes nothing; the engine sitemap is still served. Entries with a non-`/` path are dropped.
+- No source registered: output is unchanged.
+
+```ts
+// src/lib/deployment/sitemap-source.server.ts
+import { setSitemapSource } from "$lib/server/sitemap-source";
+
+setSitemapSource(async ({ locale, platform }) => {
+  const brands = await listBrands(platform!.env); // your registry collection
+  return brands.map((b) => ({
+    path: `/${locale}/brands/${b.slug}`,
+    lastmod: b.updatedAt,
+    alternates: { en: `/en/brands/${b.slug}`, th: `/th/brands/${b.slug}` },
+  }));
+});
+```
+
+#### Error page brand (since 1.2.0)
+
+The `(www)` error page `<title>` now uses the operator's `siteName` setting (from layout `siteSettings`), falling back to the Paraglide `site_name` when unset or when layout data is unavailable.
 
 ### 2. Checkout slots — `$plugins/shop/checkout-extensions.ts`
 

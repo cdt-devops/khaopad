@@ -3,6 +3,8 @@ import { resolveOrigin } from "$lib/seo";
 import { ShopService } from "$plugins/shop/service";
 import { SUPPORTED_LOCALES } from "$lib/i18n";
 import type { Locale } from "$lib/server/content/types";
+import { runSitemapSource } from "$lib/server/sitemap-source";
+import "$lib/server/deployment-entry";
 import type { RequestHandler } from "./$types";
 
 /**
@@ -24,8 +26,7 @@ export const GET: RequestHandler = async ({
     throw error(404, "Unknown locale");
   }
 
-  const settings = await locals.content.getSettings().catch(() => null);
-  const origin = resolveOrigin(url, settings?.cdnBaseUrl);
+  const origin = resolveOrigin(url, platform?.env?.PUBLIC_SITE_URL);
 
   // Pull every published article + page visible to the public. Pages
   // are tiny by count; articles capped at 500 (overkill for typical
@@ -102,29 +103,52 @@ export const GET: RequestHandler = async ({
     }
   }
 
+  const esc = (v: string): string =>
+    v
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  const abs = (p: string): string =>
+    /^https?:\/\//.test(p) ? p : `${origin}${p}`;
+
   const renderEntry = (e: {
     path: string;
-    lastmod: string;
+    lastmod?: string;
+    changefreq?: string;
+    priority?: number;
     alternates?: Array<{ locale: Locale; path: string }>;
   }): string => {
     const alts = (e.alternates ?? [])
       .map(
         (a) =>
-          `    <xhtml:link rel="alternate" hreflang="${a.locale}" href="${origin}${a.path}" />`,
+          `    <xhtml:link rel="alternate" hreflang="${a.locale}" href="${esc(abs(a.path))}" />`,
       )
       .join("\n");
     return `  <url>
-    <loc>${origin}${e.path}</loc>
-    <lastmod>${e.lastmod}</lastmod>
+    <loc>${esc(abs(e.path))}</loc>${e.lastmod ? `\n    <lastmod>${esc(e.lastmod)}</lastmod>` : ""}${e.changefreq ? `\n    <changefreq>${esc(e.changefreq)}</changefreq>` : ""}${typeof e.priority === "number" ? `\n    <priority>${e.priority}</priority>` : ""}
 ${alts}
   </url>`;
   };
+
+  // Deployment-registered URLs (setSitemapSource). [] when none/failed.
+  const deploymentUrls = (
+    await runSitemapSource({ locale, origin, platform, locals })
+  ).map((e) => ({
+    ...e,
+    alternates: Object.entries(e.alternates ?? {})
+      .filter(
+        ([l, p]) =>
+          SUPPORTED_LOCALES.includes(l as Locale) && typeof p === "string" && p,
+      )
+      .map(([l, p]) => ({ locale: l as Locale, path: p as string })),
+  }));
 
   const xml = `<?xml version="1.0" encoding="UTF-8"?>
 <urlset
   xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"
   xmlns:xhtml="http://www.w3.org/1999/xhtml">
-${[...staticUrls, ...pageUrls, ...productUrls, ...articleUrls].map(renderEntry).join("\n")}
+${[...staticUrls, ...pageUrls, ...productUrls, ...articleUrls, ...deploymentUrls].map(renderEntry).join("\n")}
 </urlset>
 `;
 
