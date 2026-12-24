@@ -27,20 +27,25 @@
 	 * database is unreachable sends them to fix the wrong thing.
 	 */
 	import { cn } from '$lib/utils';
-	import type { Snippet } from 'svelte';
+	import type { ComponentType, Snippet } from 'svelte';
 
 	let {
 		title,
 		description,
+		icon: Icon,
 		/** A primary action, when there is an obvious next step. */
 		action,
+		/** At most one secondary action beside it (Polaris empty state). */
+		secondaryAction,
 		/** `sm` for inside a card body, `md` standalone. */
 		size = 'md',
 		class: className = ''
 	}: {
 		title: string;
 		description?: string;
+		icon?: ComponentType;
 		action?: Snippet;
+		secondaryAction?: Snippet;
 		size?: 'sm' | 'md';
 		class?: string;
 	} = $props();
@@ -53,13 +58,19 @@
 		className
 	)}
 >
+	{#if Icon}
+		<Icon class="mb-1 h-6 w-6 text-muted-foreground" aria-hidden="true" />
+	{/if}
 	<strong class="text-sm font-medium text-foreground">{title}</strong>
 	{#if description}
 		<p class="max-w-[42ch] text-xs leading-relaxed text-muted-foreground">
 			{description}
 		</p>
 	{/if}
-	{#if action}
-		<div class="mt-1">{@render action()}</div>
+	{#if action || secondaryAction}
+		<div class="mt-1 flex flex-wrap items-center justify-center gap-2">
+			{#if action}{@render action()}{/if}
+			{#if secondaryAction}{@render secondaryAction()}{/if}
+		</div>
 	{/if}
 </div>

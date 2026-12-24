@@ -51,7 +51,7 @@
 {/snippet}
 
 {#snippet statusCell(p: PageRecord)}
-	<StatusBadge status={p.status} />
+	<StatusBadge domain="content" status={p.status} />
 {/snippet}
 
 {#snippet templateCell(p: PageRecord)}

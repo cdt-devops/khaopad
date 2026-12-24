@@ -90,7 +90,14 @@ describe("(admin) layout guard", () => {
     const result = await callLayoutLoad(makeUser("author"));
     // #193 added the opt-in plugin set to the payload; empty by
     // default, which is what a fresh install must see.
-    expect(result).toEqual({ user: makeUser("author"), enabledPlugins: [] });
+    // The redesigned shell adds the site name (null when unset) and the
+    // sidebar count badges (empty without a database).
+    expect(result).toEqual({
+      user: makeUser("author"),
+      enabledPlugins: [],
+      siteName: null,
+      navCounts: {},
+    });
   });
 
   it("passes the operator's enabled plugin set down to the nav (#193)", () => {

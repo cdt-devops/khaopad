@@ -92,7 +92,7 @@
 {/snippet}
 
 {#snippet statusCell(product: Product)}
-	<StatusBadge status={product.status} />
+	<StatusBadge domain="product" status={product.status} />
 {/snippet}
 
 {#snippet priceCell(product: Product)}

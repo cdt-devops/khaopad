@@ -108,7 +108,7 @@
 </script>
 
 {#if rows.length === 0 && empty}
-	<div class="rounded-lg border border-dashed border-border p-8 text-center">
+	<div class="rounded-[var(--admin-radius-card)] border border-dashed border-border bg-card p-8 text-center">
 		{@render empty()}
 	</div>
 {:else}
@@ -117,7 +117,12 @@
 		tables on a phone instead of letting them scroll, which is the
 		exact defect fixed across 13 files in v3.8.0.
 	-->
-	<div class={cn('overflow-x-auto rounded-lg border border-border', className)}>
+	<div
+		class={cn(
+			'overflow-x-auto rounded-[var(--admin-radius-card)] border border-border bg-card shadow-[var(--admin-shadow-card)]',
+			className
+		)}
+	>
 		<table class="w-full text-sm">
 			{#if caption}
 				<caption class="sr-only">{caption}</caption>
@@ -125,7 +130,7 @@
 			<thead class="bg-muted">
 				<tr>
 					{#if selectable}
-						<th scope="col" class="w-10 px-4 py-3">
+						<th scope="col" class="w-10 px-4 py-2">
 							<input
 								type="checkbox"
 								checked={allSelected}
@@ -140,7 +145,11 @@
 						{@const isActive = sortKey === col.key}
 						<th
 							scope="col"
-							class={cn('px-4 py-3 font-medium', alignClass(col), col.class)}
+							class={cn(
+								'px-4 py-2 text-xs font-medium text-muted-foreground',
+								alignClass(col),
+								col.class
+							)}
 							aria-sort={isActive ? (sortDir === 'asc' ? 'ascending' : 'descending') : undefined}
 						>
 							{#if col.sortable && onSort}
@@ -176,7 +185,7 @@
 					{@const key = getKey(row)}
 					<tr class="border-t border-border transition-colors hover:bg-muted/50">
 						{#if selectable}
-							<td class="px-4 py-3">
+							<td class="px-4 py-2.5">
 								<input
 									type="checkbox"
 									checked={selected.includes(key)}
@@ -189,7 +198,7 @@
 						{#each columns as col, i (col.key)}
 							<td
 								class={cn(
-									'px-4 py-3',
+									'px-4 py-2.5',
 									alignClass(col),
 									col.numeric && 'tabular-nums',
 									col.class

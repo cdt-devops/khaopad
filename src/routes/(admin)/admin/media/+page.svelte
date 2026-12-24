@@ -270,7 +270,7 @@
 					/>
 					{#if activeFolderId}
 						<input type="hidden" name="parent_id" value={activeFolderId} />
-						<p class="text-[10px] text-muted-foreground">
+						<p class="text-xs text-muted-foreground">
 							{m.cms_media_folder_will_nest({
 								parent: folderById.get(activeFolderId)?.name ?? '',
 							})}
@@ -440,13 +440,13 @@
 							</div>
 							<div class="p-2 space-y-1">
 								<p class="text-xs font-medium truncate" title={item.filename}>{item.filename}</p>
-								<p class="text-[10px] text-muted-foreground">{fmtBytes(item.size)}</p>
+								<p class="text-xs text-muted-foreground">{fmtBytes(item.size)}</p>
 								<div class="flex items-center justify-between gap-1">
 									<Button
 										type="button"
 										variant="ghost"
 										size="sm"
-										class="h-7 px-1.5 text-[10px] text-muted-foreground sm:h-7"
+										class="h-7 px-1.5 text-xs text-muted-foreground sm:h-7"
 										onclick={() => copyId(item.id)}
 										title={item.id}
 									>
@@ -467,7 +467,7 @@
 												type="submit"
 												variant="ghost"
 												size="sm"
-												class="h-7 px-1.5 text-[10px] text-destructive hover:text-destructive sm:h-7"
+												class="h-7 px-1.5 text-xs text-destructive hover:text-destructive sm:h-7"
 												onclick={(e: MouseEvent) => {
 													if (!confirm(m.cms_media_delete_confirm())) e.preventDefault();
 												}}

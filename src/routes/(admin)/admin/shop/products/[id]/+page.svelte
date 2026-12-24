@@ -261,7 +261,7 @@
 		]}
 	>
 		{#snippet actions()}
-			<StatusBadge status={product.status} />
+			<StatusBadge domain="product" status={product.status} />
 		{/snippet}
 	</PageHeader>
 

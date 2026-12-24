@@ -206,7 +206,7 @@
 <!-- focus-within ring: the textarea itself has no outline (it sits flush in
      the pane), so the visible focus indicator lives on the frame. -->
 <div
-	class="border border-input rounded-md bg-background overflow-hidden focus-within:ring-2 focus-within:ring-ring focus-within:ring-offset-1"
+	class="border border-input rounded-md bg-card overflow-hidden focus-within:ring-2 focus-within:ring-ring focus-within:ring-offset-1"
 >
 	{#if draftAvailable}
 		<div

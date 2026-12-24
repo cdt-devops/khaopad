@@ -33,6 +33,7 @@
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { listNavGroups, type NavItem } from './sidebar-nav';
+	import { OPEN_PALETTE_EVENT } from './palette-event';
 	import * as m from '$lib/paraglide/messages';
 	import { FileText, Package, Search, ShoppingCart } from 'lucide-svelte';
 	import { onMount, tick } from 'svelte';
@@ -253,8 +254,18 @@
 				select(rows[activeIndex]);
 			}
 		};
+		// The top bar's "Search or jump to…" button opens the palette by
+		// dispatching this event, so the trigger needs no handle on this
+		// component (and the palette stays out of the barrel; see index.ts).
+		const onOpenRequest = () => {
+			if (!open) show();
+		};
 		window.addEventListener('keydown', onKey);
-		return () => window.removeEventListener('keydown', onKey);
+		window.addEventListener(OPEN_PALETTE_EVENT, onOpenRequest);
+		return () => {
+			window.removeEventListener('keydown', onKey);
+			window.removeEventListener(OPEN_PALETTE_EVENT, onOpenRequest);
+		};
 	});
 </script>
 

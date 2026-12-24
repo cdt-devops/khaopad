@@ -245,18 +245,67 @@ describe("the real registry (core + bundled plugins)", async () => {
   const groups = listNavGroups(["shop"]);
   const ids = groups.map((g) => g.id);
 
-  it("lists core groups first, plugin groups after", () => {
-    expect(ids.slice(0, 3)).toEqual(["main", "taxonomy", "admin"]);
-    expect(ids).toEqual(expect.arrayContaining(["hello", "shop"]));
-    expect(ids.indexOf("hello")).toBeGreaterThan(2);
-    expect(ids.indexOf("shop")).toBeGreaterThan(2);
+  it("orders groups by task: Home, Content, Shop, Site, plugins, Administration", () => {
+    // Admin redesign PR1. Shop sits between the core groups on purpose
+    // (explicit order 30); other plugin groups (hello) default below
+    // core; Administration (order 2000) closes the list.
+    expect(ids).toEqual([
+      "main",
+      "content",
+      "shop",
+      "taxonomy",
+      "hello",
+      "admin",
+    ]);
   });
 
-  it("shows the shop's Reports item in main, after the core items", () => {
+  it("puts Reports in the shop group with the rest of the store", () => {
+    const shop = groups.find((g) => g.id === "shop")!;
+    const hrefs = shop.items.map((i) => i.href);
+    expect(hrefs[0]).toBe("/admin/shop/orders");
+    expect(hrefs).toContain("/admin/reports");
     const main = groups.find((g) => g.id === "main")!;
-    const hrefs = main.items.map((i) => i.href);
-    expect(hrefs[0]).toBe("/admin/dashboard");
-    expect(hrefs.at(-1)).toBe("/admin/reports");
+    expect(main.items.map((i) => i.href)).toEqual([
+      "/admin/dashboard",
+      "/admin/analytics",
+    ]);
+  });
+
+  it("keeps every pre-redesign destination in the registry (nothing lost)", () => {
+    const hrefs = groups.flatMap((g) => g.items.map((i) => i.href));
+    for (const href of [
+      "/admin/dashboard",
+      "/admin/analytics",
+      "/admin/articles",
+      "/admin/pages",
+      "/admin/media",
+      "/admin/navigation",
+      "/admin/content",
+      "/admin/specs",
+      "/admin/categories",
+      "/admin/tags",
+      "/admin/blocks",
+      "/admin/forms",
+      "/admin/comments",
+      "/admin/profile",
+      "/admin/users",
+      "/admin/audit",
+      "/admin/subscribers",
+      "/admin/webhooks",
+      "/admin/api-keys",
+      "/admin/settings/secrets",
+      "/admin/settings/connections",
+      "/admin/settings",
+      "/admin/shop/products",
+      "/admin/shop/collections",
+      "/admin/shop/orders",
+      "/admin/shop/discounts",
+      "/admin/reports",
+      "/admin/reviews",
+      "/admin/hello",
+    ]) {
+      expect(hrefs, href).toContain(href);
+    }
   });
 
   it("attaches the reviews plugin's item to the shop group", () => {
@@ -265,7 +314,7 @@ describe("the real registry (core + bundled plugins)", async () => {
   });
 
   it("hides Reports when the shop plugin is off", () => {
-    const main = listNavGroups([]).find((g) => g.id === "main")!;
-    expect(main.items.map((i) => i.href)).not.toContain("/admin/reports");
+    const hrefs = listNavGroups([]).flatMap((g) => g.items.map((i) => i.href));
+    expect(hrefs).not.toContain("/admin/reports");
   });
 });

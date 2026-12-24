@@ -121,7 +121,7 @@
 					x={padL - 6}
 					y={n2(y(v) + 3.5)}
 					text-anchor="end"
-					class="fill-muted-foreground text-[10px]"
+					class="fill-muted-foreground text-xs"
 				>
 					{v}
 				</text>
@@ -145,7 +145,7 @@
 					x={n2(x(i))}
 					y={H - 6}
 					text-anchor={i === 0 ? 'start' : i === points.length - 1 ? 'end' : 'middle'}
-					class="fill-muted-foreground text-[10px]"
+					class="fill-muted-foreground text-xs"
 				>
 					{shortDate(points[i].date)}
 				</text>

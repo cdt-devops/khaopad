@@ -15,6 +15,18 @@ export { default as Sparkline } from "./Sparkline.svelte";
 export { default as ThemeToggle } from "./ThemeToggle.svelte";
 export { default as SaveBar } from "./SaveBar.svelte";
 export { default as TableToolbar } from "./TableToolbar.svelte";
+export { default as Page } from "./Page.svelte";
+export { default as Card } from "./Card.svelte";
+export { default as CardSection } from "./CardSection.svelte";
+export { default as ResourceLayout } from "./ResourceLayout.svelte";
+export { default as SettingsLayout } from "./SettingsLayout.svelte";
+export { default as SettingsSection } from "./SettingsSection.svelte";
+export { default as ActionMenu } from "./ActionMenu.svelte";
+export { default as ConfirmDialog } from "./ConfirmDialog.svelte";
+export { default as Chip } from "./Chip.svelte";
+export { default as Banner } from "./Banner.svelte";
+export { default as Field } from "./Field.svelte";
+export { default as Select } from "./Select.svelte";
 export type { Filter, FilterOption } from "./TableToolbar.svelte";
 
 // CommandPalette is deliberately NOT exported here.
@@ -33,6 +45,13 @@ export type { Filter, FilterOption } from "./TableToolbar.svelte";
 // from ever forming.
 
 export { DirtyState, guardUnsavedChanges } from "./dirty-state.svelte";
+export { confirmAction, type ConfirmOptions } from "./confirm.svelte";
+export {
+  toast,
+  enhanceWithToast,
+  type ToastOptions,
+  type ToastTone,
+} from "./toast.svelte";
 
 export type { ShellWidth } from "./PageShell.svelte";
 export type { Crumb } from "./PageHeader.svelte";
@@ -40,4 +59,13 @@ export type { Column, SortDirection } from "./DataTable.svelte";
 export type { MetricTone } from "./MetricTile.svelte";
 export { type TrendPoint, niceCeil } from "./TrendChart.svelte";
 export { type StatusTone, toneForStatus } from "./StatusBadge.svelte";
+export {
+  STATUS_MAP,
+  statusLabel,
+  statusTone,
+  type BadgeTone,
+  type StatusDomain,
+} from "./status-map";
+export type { MenuAction } from "./ActionMenu.svelte";
+export type { FieldControlAttrs } from "./Field.svelte";
 export { theme, type Theme, type ResolvedTheme } from "./theme.svelte";

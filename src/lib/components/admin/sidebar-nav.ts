@@ -318,13 +318,47 @@ export function listNavGroups(
 
 // ─── Core registration ─────────────────────────────────────────
 // Core groups + items registered at module load. Their explicit
-// `order` (10/20/30) is what puts them above plugin groups (default
-// 1000) — NOT the fact that this code sits above the plugin import:
-// that import is hoisted, so plugins may register first.
+// `order` is what puts them above plugin groups (default 1000), NOT the
+// fact that this code sits above the plugin import: that import is
+// hoisted, so plugins may register first.
+//
+// The groups follow the operator's tasks rather than the code's
+// modules (admin redesign, PR1):
+//
+//   main      Home: dashboard, analytics                   order 10
+//   content   Content: articles, pages, media, comments, … order 20
+//   shop      Shop (plugin, registers itself)               order 30
+//   taxonomy  Site: navigation, blocks, categories, tags, … order 40
+//   (plugins) Plugin groups                                 order 1000
+//   admin     Administration: users, developer tools, …    order 2000
+//
+// Group ids are unchanged ("main", "taxonomy", "admin") so a plugin
+// that appends with registerNavItem() still lands in a group. Hrefs are
+// unchanged too. Settings and Profile stay registered here (the command
+// palette lists them), but the sidebar pins them to its footer: Settings
+// as the entry above the user menu, Profile inside that menu. See
+// isPinnedNavHref() below.
+
+// Both helpers below are hoisted function declarations, not `const`s,
+// for the same TDZ reason as `var _registry`: the shop plugin imports
+// this module and may evaluate before this line has run.
+
+/**
+ * Hrefs the sidebar renders in its pinned footer instead of in their
+ * group. Still part of the registry, so ⌘K finds them.
+ */
+export function isPinnedNavHref(href: string): boolean {
+  return href === "/admin/settings" || href === "/admin/profile";
+}
+
+/** Order for the Shop plugin group: between Content and Site. */
+export function shopGroupOrder(): number {
+  return 30;
+}
 
 registerNavGroup({
   id: "main",
-  title: m.cms_app_name,
+  title: m.admin_nav_group_home,
   order: 10,
   items: [
     { href: "/admin/dashboard", label: m.cms_dashboard, icon: LayoutDashboard },
@@ -334,6 +368,14 @@ registerNavGroup({
       icon: TrendingUp,
       roles: ["super_admin", "admin", "editor"],
     },
+  ],
+});
+
+registerNavGroup({
+  id: "content",
+  title: m.admin_nav_group_content,
+  order: 20,
+  items: [
     { href: "/admin/articles", label: m.cms_articles, icon: FileText },
     {
       href: "/admin/pages",
@@ -343,9 +385,15 @@ registerNavGroup({
     },
     { href: "/admin/media", label: m.cms_media, icon: ImageIcon },
     {
-      href: "/admin/navigation",
-      label: m.cms_navigation,
-      icon: MenuIcon,
+      href: "/admin/comments",
+      label: m.cms_comments,
+      icon: MessageSquare,
+      roles: ["super_admin", "admin", "editor"],
+    },
+    {
+      href: "/admin/forms",
+      label: m.cms_forms,
+      icon: Inbox,
       roles: ["super_admin", "admin", "editor"],
     },
   ],
@@ -353,15 +401,50 @@ registerNavGroup({
 
 registerNavGroup({
   id: "taxonomy",
-  title: m.cms_categories,
-  order: 20,
+  title: m.admin_nav_group_site,
+  order: 40,
   items: [
+    {
+      href: "/admin/navigation",
+      label: m.cms_navigation,
+      icon: MenuIcon,
+      roles: ["super_admin", "admin", "editor"],
+    },
+    {
+      href: "/admin/blocks",
+      label: m.cms_blocks,
+      icon: Puzzle,
+      roles: ["super_admin", "admin", "editor"],
+    },
+    { href: "/admin/categories", label: m.cms_categories, icon: Folder },
+    { href: "/admin/tags", label: m.cms_tags, icon: Tag },
+    {
+      href: "/admin/subscribers",
+      label: m.cms_subscribers,
+      icon: Mail,
+      roles: ["super_admin", "admin"],
+    },
+  ],
+});
+
+// Everything here moves into the Settings hub in a later PR (users,
+// content model, developer tools, credentials). Until then the group
+// renders collapsed at the bottom of the list, below plugins.
+registerNavGroup({
+  id: "admin",
+  title: m.admin_nav_group_admin,
+  order: 2000,
+  items: [
+    {
+      href: "/admin/users",
+      label: m.cms_users,
+      icon: Users,
+      roles: ["super_admin", "admin"],
+    },
     {
       // Phase 4 (#68): user-defined content types. Editors see this too
       // (#125): the entry-editing routes beneath the index already admit
-      // editors, but the only link into the area was admin-gated — so
-      // the registry was admin-only in practice regardless of the route
-      // guards. The index now renders read-only for editors; DEFINING a
+      // editors. The index renders read-only for editors; DEFINING a
       // type (a schema change) remains admin-gated at the action level.
       href: "/admin/content",
       label: m.admin_nav_content_types,
@@ -376,63 +459,6 @@ registerNavGroup({
       icon: Ruler,
       roles: ["super_admin", "admin", "editor"],
     },
-    { href: "/admin/categories", label: m.cms_categories, icon: Folder },
-    { href: "/admin/tags", label: m.cms_tags, icon: Tag },
-    {
-      href: "/admin/blocks",
-      label: m.cms_blocks,
-      icon: Puzzle,
-      roles: ["super_admin", "admin", "editor"],
-    },
-    {
-      href: "/admin/forms",
-      label: m.cms_forms,
-      icon: Inbox,
-      roles: ["super_admin", "admin", "editor"],
-    },
-    {
-      href: "/admin/comments",
-      label: m.cms_comments,
-      icon: MessageSquare,
-      roles: ["super_admin", "admin", "editor"],
-    },
-  ],
-});
-
-registerNavGroup({
-  id: "admin",
-  title: m.cms_admin,
-  order: 30,
-  items: [
-    {
-      // Self-service profile + password change. Deliberately has NO
-      // `roles` restriction: every staff role must be able to change
-      // its own password, and an author — the weakest staff role —
-      // cannot reach /admin/users at all. Restricting this entry would
-      // recreate the bug it fixes. The route is still session-gated by
-      // the admin layout, which 403s `customer` accounts.
-      href: "/admin/profile",
-      label: m.cms_profile,
-      icon: UserCircle,
-    },
-    {
-      href: "/admin/users",
-      label: m.cms_users,
-      icon: Users,
-      roles: ["super_admin", "admin"],
-    },
-    {
-      href: "/admin/audit",
-      label: m.cms_audit,
-      icon: ScrollText,
-      roles: ["super_admin", "admin"],
-    },
-    {
-      href: "/admin/subscribers",
-      label: m.cms_subscribers,
-      icon: Mail,
-      roles: ["super_admin", "admin"],
-    },
     {
       href: "/admin/webhooks",
       label: m.cms_webhooks,
@@ -446,11 +472,11 @@ registerNavGroup({
       roles: ["super_admin", "admin"],
     },
     {
+      // Secret VALUES are super_admin only; admins see the Connections
+      // status page instead.
       href: "/admin/settings/secrets",
       label: m.admin_nav_credentials,
       icon: KeyRound,
-      // super_admin only — these keys create charges and issue refunds.
-      // Deliberately narrower than site settings, which admits `admin`.
       roles: ["super_admin"],
     },
     {
@@ -463,10 +489,25 @@ registerNavGroup({
       roles: ["super_admin", "admin"],
     },
     {
+      href: "/admin/audit",
+      label: m.cms_audit,
+      icon: ScrollText,
+      roles: ["super_admin", "admin"],
+    },
+    // Pinned to the sidebar footer (isPinnedNavHref); listed for ⌘K.
+    {
       href: "/admin/settings",
       label: m.cms_settings,
       icon: Settings,
       roles: ["super_admin", "admin"],
+    },
+    {
+      // Self-service profile + password change. Deliberately has NO
+      // `roles` restriction: every staff role must be able to change its
+      // own password, and an author cannot reach /admin/users at all.
+      href: "/admin/profile",
+      label: m.cms_profile,
+      icon: UserCircle,
     },
   ],
 });
