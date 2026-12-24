@@ -178,13 +178,27 @@ If you rename the databases in `wrangler.toml`, update the two migration scripts
 
 ### Scheduled endpoints (`CRON_SECRET`)
 
-`/api/shop/cron/sweep` (reservation and abandoned-cart sweep, optional since checkout sweeps opportunistically) and `/api/telemetry/cron` (opt-in weekly ping) are HTTP endpoints guarded by `CRON_SECRET`. That value is a **secret**: set it with `openssl rand -hex 32 | wrangler secret put CRON_SECRET --env <env>` (or in `.dev.vars` locally), never in `[vars]`.
+`/api/shop/cron/sweep` (reservation and abandoned-cart sweep, optional since checkout sweeps opportunistically), `/api/webhooks/cron/retry` (webhook retries, see below) and `/api/telemetry/cron` (opt-in weekly ping) are HTTP endpoints guarded by `CRON_SECRET`. That value is a **secret**: set it with `openssl rand -hex 32 | wrangler secret put CRON_SECRET --env <env>` (or in `.dev.vars` locally), never in `[vars]`.
 
 The Worker built by adapter-cloudflare has no `scheduled` handler, so a `[triggers]` block in `wrangler.toml` does not call these endpoints. Use an external scheduler (a small separate Worker with a cron trigger, a GitHub Actions `schedule:` workflow, an uptime monitor) that sends the secret in the `X-Cron-Secret` header:
 
 ```bash
 curl -fsS -X POST -H "X-Cron-Secret: $CRON_SECRET" https://example.com/api/shop/cron/sweep
 ```
+
+### Webhook delivery and retries
+
+Each event sent to a webhook is one row in `webhook_deliveries`, with a status of `pending`, `succeeded`, `failed` or `dead`. The first attempt runs when the event fires. A retryable failure (no answer, timeout, 408, 425, 429 or 5xx) is retried 1 min, 5 min, 30 min, 2 h and 12 h later, each with ±20% jitter, and a `Retry-After` header can push a retry later (up to 24 h). After the sixth attempt fails, the delivery is `dead`. Any other answer (a 3xx, most 4xx, or a URL that no longer passes validation) marks it `failed` with no retry. `/admin/webhooks` lists recent deliveries; admins can **Retry now** a failed or dead one (fresh retry budget, same event) or **Redeliver** a succeeded one.
+
+Retries are run by `/api/webhooks/cron/retry`. Call it every minute or every few minutes from the same external scheduler:
+
+```bash
+curl -fsS -X POST -H "X-Cron-Secret: $CRON_SECRET" https://example.com/api/webhooks/cron/retry
+```
+
+Each call attempts up to 25 due deliveries and deletes up to 500 finished (`succeeded`, `failed`, `dead`) rows older than 30 days. Without a scheduler, every new event also retries up to three due deliveries, so retries still happen while the site is busy, just later.
+
+Receivers get these headers on every attempt: `X-Khaopad-Event` (event name), `X-Khaopad-Event-Id` (the same on every retry and redelivery of an event: dedupe on it), `X-Khaopad-Delivery` (new for each attempt), `X-Khaopad-Attempt` and `X-Khaopad-Signature` (`sha256=` HMAC of the raw body with the webhook's current secret). The body, `{ eventId, event, deliveredAt, data }`, is the same on every attempt; `deliveredAt` is when the event fired. Delivery is at least once: answer 2xx only after the event is stored, and ignore an `eventId` you have already handled.
 
 ### Security headers on static assets
 

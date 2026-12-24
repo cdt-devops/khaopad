@@ -70,6 +70,7 @@ import type {
   WebhookUpdateInput,
   WebhookEvent,
   WebhookDeliveryRecord,
+  WebhookDeliveryStatus,
   RateLimitWindow,
 } from "../types";
 
@@ -2324,6 +2325,9 @@ export class D1ContentProvider implements ContentProvider {
       attempt: data.attempt,
       nextAttemptAt: data.nextAttemptAt,
       ok: data.ok,
+      eventId: id,
+      status: data.ok ? "succeeded" : "failed",
+      updatedAt: new Date().toISOString(),
     });
     const row = await this.db
       .select()
@@ -2345,6 +2349,154 @@ export class D1ContentProvider implements ContentProvider {
       .limit(limit)
       .all();
     return rows.map((r) => this.toWebhookDelivery(r));
+  }
+
+  async createWebhookDelivery(data: {
+    webhookId: string;
+    event: WebhookEvent;
+    eventId: string;
+    payload: string;
+    nextAttemptAt: string;
+  }): Promise<WebhookDeliveryRecord> {
+    const id = nanoid();
+    const now = new Date().toISOString();
+    await this.db.insert(schema.webhookDeliveries).values({
+      id,
+      webhookId: data.webhookId,
+      event: data.event,
+      eventId: data.eventId,
+      payload: data.payload,
+      responseStatus: null,
+      responseExcerpt: null,
+      durationMs: null,
+      attempt: 0,
+      nextAttemptAt: data.nextAttemptAt,
+      ok: false,
+      status: "pending",
+      createdAt: now,
+      updatedAt: now,
+    });
+    return (await this.getWebhookDelivery(id))!;
+  }
+
+  async getWebhookDelivery(id: string): Promise<WebhookDeliveryRecord | null> {
+    const row = await this.db
+      .select()
+      .from(schema.webhookDeliveries)
+      .where(eq(schema.webhookDeliveries.id, id))
+      .get();
+    return row ? this.toWebhookDelivery(row) : null;
+  }
+
+  async listDueWebhookDeliveries(
+    now: string,
+    limit: number,
+  ): Promise<WebhookDeliveryRecord[]> {
+    const d = schema.webhookDeliveries;
+    const rows = await this.db
+      .select()
+      .from(d)
+      .where(and(eq(d.status, "pending"), lte(d.nextAttemptAt, now)))
+      .orderBy(d.nextAttemptAt)
+      .limit(limit)
+      .all();
+    return rows.map((r) => this.toWebhookDelivery(r));
+  }
+
+  async claimWebhookDelivery(
+    id: string,
+    expected: string,
+    leaseUntil: string,
+  ): Promise<boolean> {
+    const d = schema.webhookDeliveries;
+    const res = await this.db
+      .update(d)
+      .set({ nextAttemptAt: leaseUntil })
+      .where(
+        and(
+          eq(d.id, id),
+          eq(d.status, "pending"),
+          eq(d.nextAttemptAt, expected),
+        ),
+      )
+      .run();
+    return changedRows(res) > 0;
+  }
+
+  async finishWebhookDeliveryAttempt(
+    id: string,
+    data: {
+      status: WebhookDeliveryStatus;
+      attempt: number;
+      nextAttemptAt: string | null;
+      responseStatus: number | null;
+      responseExcerpt: string | null;
+      durationMs: number | null;
+    },
+  ): Promise<void> {
+    const d = schema.webhookDeliveries;
+    await this.db
+      .update(d)
+      .set({
+        status: data.status,
+        attempt: data.attempt,
+        nextAttemptAt: data.status === "pending" ? data.nextAttemptAt : null,
+        responseStatus: data.responseStatus,
+        responseExcerpt: data.responseExcerpt,
+        durationMs: data.durationMs,
+        ok: data.status === "succeeded",
+        updatedAt: new Date().toISOString(),
+      })
+      // Only a pending row takes an outcome: if the operator requeued or
+      // the row was otherwise settled meanwhile, a late writer is ignored.
+      .where(and(eq(d.id, id), eq(d.status, "pending")))
+      .run();
+  }
+
+  async requeueWebhookDelivery(
+    id: string,
+    leaseUntil: string,
+  ): Promise<WebhookDeliveryRecord | null> {
+    const d = schema.webhookDeliveries;
+    const res = await this.db
+      .update(d)
+      .set({
+        status: "pending",
+        attempt: 0,
+        nextAttemptAt: leaseUntil,
+        ok: false,
+        updatedAt: new Date().toISOString(),
+      })
+      .where(and(eq(d.id, id), inArray(d.status, ["failed", "dead"])))
+      .run();
+    if (!changedRows(res)) return null;
+    return this.getWebhookDelivery(id);
+  }
+
+  async listRecentWebhookDeliveries(
+    opts: { limit?: number; statuses?: WebhookDeliveryStatus[] } = {},
+  ): Promise<WebhookDeliveryRecord[]> {
+    const d = schema.webhookDeliveries;
+    const limit = Math.min(Math.max(opts.limit ?? 50, 1), 200);
+    const base = this.db.select().from(d);
+    const filtered =
+      opts.statuses && opts.statuses.length > 0
+        ? base.where(inArray(d.status, opts.statuses))
+        : base;
+    const rows = await filtered.orderBy(desc(d.createdAt)).limit(limit).all();
+    return rows.map((r) => this.toWebhookDelivery(r));
+  }
+
+  async pruneWebhookDeliveries(before: string, limit: number): Promise<number> {
+    // Bounded per call so one sweep never turns into a huge delete.
+    const res = await this.db.run(sql`
+      DELETE FROM webhook_deliveries
+       WHERE id IN (
+         SELECT id FROM webhook_deliveries
+          WHERE status IN ('succeeded', 'failed', 'dead')
+            AND created_at < ${before}
+          LIMIT ${limit})`);
+    return changedRows(res);
   }
 
   private toWebhook(row: typeof schema.webhooks.$inferSelect): WebhookRecord {
@@ -2383,6 +2535,9 @@ export class D1ContentProvider implements ContentProvider {
       nextAttemptAt: row.nextAttemptAt,
       ok: Boolean(row.ok),
       createdAt: row.createdAt,
+      eventId: row.eventId ?? row.id,
+      status: row.status,
+      updatedAt: row.updatedAt,
     };
   }
 
