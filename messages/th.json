@@ -857,5 +857,9 @@
   "cms_reset_password_invalid": "ลิงก์ตั้งรหัสผ่านใหม่นี้ไม่ถูกต้องหรือหมดอายุแล้ว กรุณาขอลิงก์ใหม่",
   "cms_reset_password_missing_token": "หน้านี้ต้องเปิดจากลิงก์ในอีเมลตั้งรหัสผ่านใหม่จึงจะใช้งานได้",
   "cms_forgot_password_invalid_email": "กรุณากรอกอีเมลให้ถูกต้อง",
-  "cms_rate_limited": "พยายามมากเกินไป กรุณารอสักครู่แล้วลองใหม่อีกครั้ง"
+  "cms_rate_limited": "พยายามมากเกินไป กรุณารอสักครู่แล้วลองใหม่อีกครั้ง",
+  "pagination_label": "การแบ่งหน้า",
+  "pagination_prev": "ก่อนหน้า",
+  "pagination_next": "ถัดไป",
+  "pagination_page_of": "หน้า {page} จาก {total}"
 }

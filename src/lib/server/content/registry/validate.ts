@@ -7,6 +7,7 @@
  * therefore gets checked here, on the way in.
  */
 import { isValidEmail } from "$lib/email";
+import { slugify } from "$lib/utils";
 import type { CollectionField, FieldType } from "./schema";
 import {
   RegistryError,
@@ -49,9 +50,22 @@ export function validateFieldValue(
 
   switch (field.type) {
     case "text":
-    case "richtext":
-    case "slug": {
+    case "richtext": {
       const s = expectString(field.apiId, raw);
+      checkTextConstraints(field.apiId, s, config as TextFieldConfig);
+      return s;
+    }
+
+    case "slug": {
+      // Stored normalised, under the same rules as entry/article slugs,
+      // so a slug-typed field can't hold "My Slug" or "ภาษา".
+      const s = slugify(expectString(field.apiId, raw));
+      if (!s) {
+        throw new RegistryError(
+          `Field "${field.apiId}" must contain ASCII letters or digits`,
+          "INVALID_VALUE",
+        );
+      }
       checkTextConstraints(field.apiId, s, config as TextFieldConfig);
       return s;
     }
