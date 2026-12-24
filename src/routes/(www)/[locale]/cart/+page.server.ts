@@ -7,7 +7,7 @@
  */
 import { error } from "@sveltejs/kit";
 import { CartService } from "$plugins/shop/cart-service";
-import { ensureCartSession } from "$plugins/shop/cart-cookie";
+import { readCartSession } from "$plugins/shop/cart-cookie";
 import type { PageServerLoad } from "./$types";
 
 export const load: PageServerLoad = async ({
@@ -21,13 +21,14 @@ export const load: PageServerLoad = async ({
   // Lets the page's qty/remove handlers refresh via
   // invalidate('/api/shop/cart') instead of a full location.reload().
   depends("/api/shop/cart");
-  const sessionId = ensureCartSession(cookies);
+  // Read-only (no cookie minted, no row inserted): the cart row is
+  // created by the first add-to-cart, not by looking at an empty cart.
+  const sessionId = readCartSession(cookies);
   const svc = new CartService(env.DB);
-  const cart = await svc.ensureCart({
-    sessionId,
-    userId: locals.user?.id,
-  });
-  const items = await svc.listCartItems(cart.id);
+  const cart = sessionId
+    ? await svc.findCart({ sessionId, userId: locals.user?.id ?? null })
+    : null;
+  const items = cart ? await svc.listCartItems(cart.id) : [];
   const subtotal = items.reduce(
     (sum, i) => sum + i.priceSatangAtAdd * i.quantity,
     0,
@@ -36,10 +37,7 @@ export const load: PageServerLoad = async ({
     (i) => i.priceSatangAtAdd !== i.currentPriceSatang,
   );
   return {
-    cart: {
-      id: cart.id,
-      status: cart.status,
-    },
+    cart: cart ? { id: cart.id, status: cart.status } : null,
     items,
     subtotalSatang: subtotal,
     itemCount: items.reduce((sum, i) => sum + i.quantity, 0),

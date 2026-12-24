@@ -688,11 +688,22 @@ export class BeamPaymentProvider implements PaymentProvider {
    */
   async refund(input: RefundInput): Promise<RefundResult> {
     try {
+      const refundKey = input.idempotencyKey
+        ? `refund:${input.idempotencyKey}`
+        : null;
       const res = await fetch(`${this.baseUrl}/api/v1/refunds`, {
         method: "POST",
         headers: {
           "content-type": "application/json",
           authorization: this.authHeader(),
+          // Same dual spelling as the charge calls: a resubmitted refund
+          // must replay, not refund the customer a second time.
+          ...(refundKey
+            ? {
+                "idempotency-key": refundKey,
+                "x-beam-idempotency-key": refundKey,
+              }
+            : {}),
         },
         body: JSON.stringify({
           chargeId: input.providerChargeId,
