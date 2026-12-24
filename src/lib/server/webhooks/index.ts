@@ -23,10 +23,49 @@ import type {
   WebhookEvent,
   WebhookRecord,
 } from "$lib/server/content/types";
+import { validateWebhookUrl } from "./url";
 
 const MAX_INLINE_ATTEMPTS = 3;
 const BACKOFF_MS = [250, 1500] as const;
 const REQUEST_TIMEOUT_MS = 5000;
+/** Stored response excerpt, in characters. */
+const EXCERPT_CHARS = 256;
+/** Most bytes read from a receiver's response body. */
+const MAX_RESPONSE_BYTES = 4096;
+
+/**
+ * Read at most `MAX_RESPONSE_BYTES` of a response body as text, then
+ * cancel the rest, so a huge or endless body costs nothing.
+ */
+async function readExcerpt(res: Response): Promise<string | null> {
+  if (!res.body) return null;
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (total < MAX_RESPONSE_BYTES) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      chunks.push(value);
+      total += value.byteLength;
+    }
+  } finally {
+    reader.cancel().catch(() => {});
+  }
+  const bytes = new Uint8Array(Math.min(total, MAX_RESPONSE_BYTES));
+  let offset = 0;
+  for (const c of chunks) {
+    const take = Math.min(c.byteLength, bytes.length - offset);
+    bytes.set(c.subarray(0, take), offset);
+    offset += take;
+    if (offset >= bytes.length) break;
+  }
+  const text = new TextDecoder()
+    .decode(bytes)
+    // eslint-disable-next-line no-control-regex
+    .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, "");
+  return text.slice(0, EXCERPT_CHARS) || null;
+}
 
 export interface DispatchOptions {
   /** Event name. */
@@ -77,6 +116,30 @@ async function deliverOne(
   event: WebhookEvent,
   body: string,
 ): Promise<void> {
+  // Re-checked on every delivery: rows stored before validation existed
+  // (or edited outside the admin form) must not reach a refused host.
+  // Plain http stays allowed here so pre-existing http receivers keep
+  // working; the admin form only accepts https for new or edited rows.
+  const target = validateWebhookUrl(webhook.url, { allowHttp: true });
+  if (!target.ok) {
+    try {
+      await content.recordWebhookDelivery({
+        webhookId: webhook.id,
+        event,
+        payload: body,
+        responseStatus: null,
+        responseExcerpt: `Not delivered: ${target.error}`,
+        durationMs: 0,
+        attempt: 1,
+        nextAttemptAt: null,
+        ok: false,
+      });
+    } catch {
+      // ignore
+    }
+    return;
+  }
+
   const signature = await sign(webhook.secret, body);
 
   for (let attempt = 1; attempt <= MAX_INLINE_ATTEMPTS; attempt++) {
@@ -89,7 +152,7 @@ async function deliverOne(
     try {
       const ctrl = new AbortController();
       const timer = setTimeout(() => ctrl.abort(), REQUEST_TIMEOUT_MS);
-      const res = await fetch(webhook.url, {
+      const res = await fetch(target.url, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -100,19 +163,28 @@ async function deliverOne(
         },
         body,
         signal: ctrl.signal,
+        // Never follow a redirect: it would carry the signed payload to a
+        // URL nobody validated, and the excerpt below would reflect that
+        // URL's response into the CMS. A 3xx is a failed delivery.
+        redirect: "manual",
       });
       clearTimeout(timer);
       responseStatus = res.status;
-      // Read first 256 chars of the body for debugging. Bound the
-      // memory + bandwidth cost.
-      try {
-        const text = await res.text();
-        responseExcerpt = text.slice(0, 256) || null;
-      } catch {
-        responseExcerpt = null;
+      if (res.status >= 300 && res.status < 400) {
+        res.body?.cancel().catch(() => {});
+        responseExcerpt =
+          "Redirect not followed: webhook receivers must answer directly.";
+      } else {
+        // First bytes of the body for debugging, with memory and
+        // bandwidth bounded.
+        try {
+          responseExcerpt = await readExcerpt(res);
+        } catch {
+          responseExcerpt = null;
+        }
       }
-      // 2xx and 3xx (HTTP semantics: receiver got it) count as ok.
-      ok = res.status >= 200 && res.status < 400;
+      // Only 2xx counts as delivered.
+      ok = res.status >= 200 && res.status < 300;
     } catch (err) {
       responseExcerpt = err instanceof Error ? err.message.slice(0, 256) : null;
     }

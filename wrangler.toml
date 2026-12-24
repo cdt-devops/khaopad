@@ -49,6 +49,11 @@ bucket_name = "khaopad-media"
 # Period must be 10 or 60. Slightly looser than Better Auth's own 3/10s
 # so its friendlier per-endpoint message usually fires first; this is
 # the backstop that actually holds on Workers.
+#
+# ⚠ `unsafe` is NOT inherited by named environments. Every [env.*] block
+# below repeats this binding; a new environment must do the same, or its
+# credential endpoints run without this limiter (the Worker logs an
+# error once per isolate when WORKERS_ENV=production and it is absent).
 [[unsafe.bindings]]
 name = "AUTH_RATE_LIMITER"
 type = "ratelimit"
@@ -117,11 +122,14 @@ BETTER_AUTH_URL = "https://example.com"
 # with `--env staging` to provision a parallel stack.
 #
 # Deploy:
-#   wrangler deploy --env staging
-#   wrangler deploy --env production
+#   pnpm run deploy:staging      # = pnpm build && wrangler deploy --env staging
+#   pnpm run deploy:production   # = pnpm build && wrangler deploy --env production
 #
 # The top-level config above is what `pnpm dev` and `pnpm wrangler:dev` use
-# locally. CI deploys go through one of the named envs below.
+# locally. It holds placeholder ids, so never deploy it: a bare
+# `wrangler deploy` (no --env) targets it. That is why `pnpm run deploy`
+# and `pnpm db:migrate:remote` refuse to run and point at the per-env
+# scripts. CI deploys go through one of the named envs below.
 
 [env.staging]
 name = "khaopad-staging"
@@ -151,6 +159,13 @@ bucket_name = "khaopad-media-staging"
 binding = "CONTENT_CACHE"
 id = "STAGING_KV_ID"
 
+# Not inherited from the top level — see the AUTH_RATE_LIMITER note above.
+[[env.staging.unsafe.bindings]]
+name = "AUTH_RATE_LIMITER"
+type = "ratelimit"
+namespace_id = "1822"
+simple = { limit = 5, period = 10 }
+
 [env.production]
 name = "khaopad"
 # routes = [
@@ -179,30 +194,41 @@ bucket_name = "khaopad-media"
 binding = "CONTENT_CACHE"
 id = "PRODUCTION_KV_ID"
 
+# Not inherited from the top level — see the AUTH_RATE_LIMITER note above.
+[[env.production.unsafe.bindings]]
+name = "AUTH_RATE_LIMITER"
+type = "ratelimit"
+namespace_id = "1821"
+simple = { limit = 5, period = 10 }
+
 # ──────────────────────────────────────
 # Cron Triggers (v3.2 shop plugin)
 # ──────────────────────────────────────
 # OPTIONAL since #154: default installs no longer depend on cron —
 # /api/shop/checkout/start runs an opportunistic sweep (throttled via
 # the CONTENT_CACHE KV key `shop:lastSweepAt`) whenever the last sweep
-# is older than the 15-min reservation TTL. Enabling cron is an
+# is older than the 15-min reservation TTL. A scheduled caller is an
 # optimization: it also drives the abandoned-cart recovery emails on a
 # reliable schedule instead of piggybacking on checkout traffic.
-# To enable, uncomment the triggers block below and set CRON_SECRET in
-# [vars]. The endpoint at /api/shop/cron/sweep runs
-# `sweepExpiredReservations` (15-min TTL) + `sweepAbandonedCarts`
-# (30-day TTL).
 #
-# Cloudflare Cron Triggers fire the Worker's `scheduled` handler; for
-# v3.2 we use an HTTP endpoint fetched from that handler for simpler
-# per-plugin ownership. If you enable the fetch pattern, wire it in
-# your Worker entry.
+# The endpoint /api/shop/cron/sweep runs `sweepExpiredReservations`
+# (15-min TTL) + `sweepAbandonedCarts` (30-day TTL). It is a plain HTTP
+# endpoint guarded by CRON_SECRET, so it needs an EXTERNAL caller: a
+# Cloudflare [triggers] block alone does nothing, because this Worker
+# (built by adapter-cloudflare) has no `scheduled` handler. Any scheduler
+# that can send an HTTP request works — a small separate Worker with a
+# cron trigger, a GitHub Actions `schedule:` workflow, or an uptime
+# monitor — as long as it sends the secret in a header:
 #
-# [triggers]
-# crons = ["* * * * *"]  # every minute
+#   curl -fsS -X POST -H "X-Cron-Secret: $CRON_SECRET" \
+#     https://example.com/api/shop/cron/sweep
 #
-# Then set CRON_SECRET in [vars]:
-# CRON_SECRET = "generate-with-openssl-rand-hex-32"
+# CRON_SECRET is a SECRET — never put it in [vars] (vars are committed
+# and shown in plain text in the dashboard). Set it per environment:
+#
+#   openssl rand -hex 32 | npx wrangler secret put CRON_SECRET --env production
+#
+# For local `wrangler dev`, add CRON_SECRET to .dev.vars (gitignored).
 
 # ──────────────────────────────────────
 # Anonymous install telemetry (#199) — OFF unless you opt in
@@ -217,9 +243,10 @@ id = "PRODUCTION_KV_ID"
 # No site URL, no hostname, no IP, no user data, no content and no
 # exact counts are ever sent. docs/TELEMETRY.md lists every field.
 #
-# Sending happens only from the weekly cron tick at /api/telemetry/cron
-# (guarded by CRON_SECRET, same as the shop sweep) — never from a page
-# render, so no visitor ever waits on it.
+# Sending happens only when /api/telemetry/cron is called (guarded by
+# the CRON_SECRET secret and called by an external scheduler, same as the
+# shop sweep above) — never from a page render, so no visitor ever waits
+# on it.
 #
 # [vars]
 # TELEMETRY_ENDPOINT = "https://khaopad-analytics.<subdomain>.workers.dev/v1/ping"
@@ -228,5 +255,6 @@ id = "PRODUCTION_KV_ID"
 # you manage a fleet and want silence guaranteed from deploy config:
 # KHAOPAD_TELEMETRY_DISABLED = "1"
 #
-# Add the weekly schedule to the [triggers] crons list above:
-#   crons = ["0 3 * * 1"]  # Mondays 03:00 UTC
+# Have your scheduler call it weekly, e.g. Mondays 03:00 UTC:
+#   curl -fsS -X POST -H "X-Cron-Secret: $CRON_SECRET" \
+#     https://example.com/api/telemetry/cron

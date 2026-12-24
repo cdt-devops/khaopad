@@ -42,12 +42,19 @@ export const load: PageServerLoad = async ({
   let searchHits = null;
 
   if (q) {
-    searchHits = await locals.content.searchArticles(q, {
-      locale,
-      onlyPublished: true,
-      onlyPublishedStatus: true,
-      limit: 30,
-    });
+    // A search failure is an empty result, not a 500 (public input;
+    // matches /search).
+    searchHits = await locals.content
+      .searchArticles(q, {
+        locale,
+        onlyPublished: true,
+        onlyPublishedStatus: true,
+        limit: 30,
+      })
+      .catch((err) => {
+        console.error("blog: article search failed", err);
+        return [];
+      });
 
     // Hydrate matched articles to ArticleRecord. Order by FTS rank
     // (already returned by searchArticles), de-duped by article id

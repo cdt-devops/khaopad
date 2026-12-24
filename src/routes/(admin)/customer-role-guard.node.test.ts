@@ -10,8 +10,9 @@
  *   2. The (admin) layout guard — a signed-in customer gets a hard 403
  *      on EVERY /admin route (the layout wraps them all), not a login
  *      redirect and not a rendered shell.
- *   3. The auth config — the email-OTP sign-in path mints `customer`,
- *      never the `author` default (which IS a staff role).
+ *   3. The auth config — every user Better Auth creates (email-OTP
+ *      sign-in included) starts as `customer`; staff roles are granted
+ *      afterwards by the bootstrap and invitation actions only.
  */
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
@@ -101,7 +102,7 @@ describe("(admin) layout guard", () => {
   });
 });
 
-describe("auth config mints customer for the OTP flow only (source pins)", () => {
+describe("auth config mints customer for every created user (source pins)", () => {
   const authSrc = readFileSync(R("../../lib/server/auth/index.ts"), "utf8");
 
   it("registers the emailOTP plugin with hashed storage", () => {
@@ -109,11 +110,12 @@ describe("auth config mints customer for the OTP flow only (source pins)", () =>
     expect(authSrc).toContain('storeOTP: "hashed"');
   });
 
-  it("assigns role customer keyed on the sign-in/email-otp path", () => {
-    expect(authSrc).toContain('"/sign-in/email-otp"');
+  it("defaults to customer and never to a staff role", () => {
     expect(authSrc).toContain('role: "customer"');
-    // The staff default must survive for every other create path.
-    expect(authSrc).toContain('defaultValue: "author"');
+    expect(authSrc).toContain('defaultValue: "customer"');
+    // `author` is a staff role: it must never be the implicit default
+    // again (that let any path reaching user creation mint CMS access).
+    expect(authSrc).not.toContain('defaultValue: "author"');
   });
 });
 

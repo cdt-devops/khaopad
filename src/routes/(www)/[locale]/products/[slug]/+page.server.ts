@@ -11,7 +11,7 @@
  * src/routes/(www) or (admin) directly.
  */
 import { error } from "@sveltejs/kit";
-import { marked } from "marked";
+import { renderMarkdown } from "$lib/markdown";
 import { toLocale } from "$lib/i18n";
 import { canonicalUrl, resolveOrigin, type PageSeo } from "$lib/seo";
 import { ShopService } from "$plugins/shop/service";
@@ -65,7 +65,7 @@ export const load: PageServerLoad = async ({ params, url, platform }) => {
   const [descriptionHtml, related, reviews, reviewAggregate] =
     await Promise.all([
       localization.descriptionMarkdown
-        ? marked.parse(localization.descriptionMarkdown, { async: true })
+        ? Promise.resolve(renderMarkdown(localization.descriptionMarkdown))
         : Promise.resolve(null),
       relatedProducts(env.DB, { productId: product.id }).catch((err) => {
         console.error("relatedProducts failed", err);

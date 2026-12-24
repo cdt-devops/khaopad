@@ -9,7 +9,7 @@
  * rather than being omitted, so columns stay aligned.
  */
 import { json } from "@sveltejs/kit";
-import { authenticate, hasScope } from "$lib/server/api-auth";
+import { apiCacheHeaders, authenticate, hasScope } from "$lib/server/api-auth";
 import { createAttributeService } from "$lib/server/content/attributes";
 import type { RequestHandler } from "./$types";
 
@@ -74,11 +74,18 @@ export const GET: RequestHandler = async ({
   const locale = url.searchParams.get("locale") ?? undefined;
   const service = createAttributeService(env);
 
+  // Only publicly visible entities are compared; drafts, scheduled
+  // entries and inactive products are dropped.
+  const visibleIds = await service.publicEntityIds(entityType, ids);
+  if (visibleIds.length === 0) {
+    return json({ error: "Not found" }, { status: 404 });
+  }
+
   try {
-    const result = await service.compare(entityType, ids, locale);
+    const result = await service.compare(entityType, visibleIds, locale);
     return json(
       { data: { entityType, ...result } },
-      { headers: { "cache-control": "public, max-age=60" } },
+      { headers: apiCacheHeaders(60) },
     );
   } catch (err) {
     return json(

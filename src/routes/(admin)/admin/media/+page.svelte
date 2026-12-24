@@ -161,7 +161,7 @@
 				<input
 					bind:this={fileInput}
 					type="file"
-					accept="image/*,video/*,audio/*,application/pdf"
+					accept="image/jpeg,image/png,image/webp,image/avif,image/gif,video/mp4,video/webm,video/quicktime,audio/*,application/pdf"
 					required
 					class="mt-1 w-full text-sm"
 				/>

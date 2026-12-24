@@ -61,7 +61,10 @@ export type ProductJsonLdInput = {
  * in the JSON structure it landed.
  */
 function escapeForScriptTag(json: string): string {
-  return json.replace(/</g, "\\u003c");
+  return json
+    .replace(/</g, "\\u003c")
+    .replace(/\u2028/g, "\\u2028")
+    .replace(/\u2029/g, "\\u2029");
 }
 
 /**

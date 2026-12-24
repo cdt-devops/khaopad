@@ -23,10 +23,11 @@ import type { Actions, PageServerLoad } from "./$types";
  *   2. Not already consumed
  *   3. Not expired
  *   4. Email/password are sane
- *   5. Better Auth signUpEmail succeeds
- *   6. Update the new user's role to the invitation's role
- *   7. Mark invitation consumed (atomic: only one accept wins if two
+ *   5. Better Auth signUpEmail succeeds (the account starts as
+ *      `customer`, the least-privilege default)
+ *   6. Mark invitation consumed (atomic: only one accept wins if two
  *      browsers race)
+ *   7. Only the winner of step 6 gets the invitation's role
  */
 export const load: PageServerLoad = async ({ params, platform }) => {
   if (!platform?.env?.DB) throw error(503, "Platform not configured");
@@ -104,17 +105,10 @@ export const actions: Actions = {
     const userId = result?.user?.id;
     if (!userId) return fail(500, { error: "Sign-up returned no user." });
 
-    // Promote to the invitation's role. We don't reuse the bootstrap
-    // helper because that hardcodes super_admin.
-    const db = drizzle(platform.env.DB, { schema });
-    await db
-      .update(schema.users)
-      .set({ role: invite.role, updatedAt: new Date().toISOString() })
-      .where(eq(schema.users.id, userId));
-
-    // Atomic consume — if a second browser wins the race, this returns
-    // false and the duplicate user is left as a regular author. That's
-    // acceptable; the rare race won't compromise the role-grant.
+    // Atomic consume FIRST, then grant the role. If a second request
+    // wins the race (or the invitation was revoked meanwhile) this returns
+    // false and the new account keeps the least-privilege default.
+    // Granting before consuming would hand the role to every racer.
     const consumed = await consumeInvitation(
       platform.env.DB,
       invite.id,
@@ -125,6 +119,14 @@ export const actions: Actions = {
         error: "Invitation was just used by someone else. Sign in instead.",
       });
     }
+
+    // Grant the invitation's role. We don't reuse the bootstrap helper
+    // because that hardcodes super_admin.
+    const db = drizzle(platform.env.DB, { schema });
+    await db
+      .update(schema.users)
+      .set({ role: invite.role, updatedAt: new Date().toISOString() })
+      .where(eq(schema.users.id, userId));
 
     await logAudit(platform.env.DB, userId, "invitation.accept", invite.id, {
       email: invite.email,

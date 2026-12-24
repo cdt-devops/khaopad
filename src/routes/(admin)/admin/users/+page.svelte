@@ -198,7 +198,7 @@
 					</div>
 					<ul class="divide-y divide-border">
 						{#each data.invites as inv (inv.id)}
-							{@const url = buildInviteUrl(inv.token)}
+							{@const url = inv.token ? buildInviteUrl(inv.token) : null}
 							<li class="flex flex-wrap items-center gap-3 px-3 py-2 text-sm">
 								<span class="min-w-0 flex-1 truncate">
 									<span class="font-medium">{inv.email}</span>
@@ -206,14 +206,17 @@
 										{roleLabel(inv.role as UserRole)} · expires {formatDate(inv.expiresAt)}
 									</span>
 								</span>
-								<Button
-									type="button"
-									size="sm"
-									variant="outline"
-									onclick={() => copyInvite(url)}
-								>
-									{m.cms_invite_copy()}
-								</Button>
+								<!-- The link is only shown to its creator or a super admin. -->
+								{#if url}
+									<Button
+										type="button"
+										size="sm"
+										variant="outline"
+										onclick={() => copyInvite(url)}
+									>
+										{m.cms_invite_copy()}
+									</Button>
+								{/if}
 								<form
 									method="POST"
 									action="?/revokeInvite"
@@ -285,7 +288,8 @@
 									class="h-8 rounded-md border border-input bg-background px-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1"
 								>
 									{#each ROLES as role (role)}
-										{#if role !== 'super_admin' || data.me.role === 'super_admin'}
+										<!-- Only roles below your own can be granted (any for a super admin). -->
+										{#if data.me.role === 'super_admin' || (role !== 'super_admin' && role !== 'admin')}
 											<option value={role}>{roleLabel(role)}</option>
 										{/if}
 									{/each}

@@ -1,4 +1,5 @@
-import { fail, redirect } from "@sveltejs/kit";
+import { fail } from "@sveltejs/kit";
+import { requireAuthor } from "$lib/server/auth/require";
 import { canDeleteArticle } from "$lib/server/auth/permissions";
 import { byString, parseSort, sortRows } from "$lib/server/admin/sort";
 import type { ArticleFilter, ArticleRecord } from "$lib/server/content/types";
@@ -53,7 +54,7 @@ export const load: PageServerLoad = async ({ locals, url }) => {
 
 export const actions: Actions = {
   delete: async ({ request, locals }) => {
-    if (!locals.user) throw redirect(302, "/admin/login");
+    const user = requireAuthor(locals);
     const form = await request.formData();
     const id = String(form.get("id") ?? "");
     if (!id) return fail(400, { error: "Missing article id" });
@@ -61,7 +62,7 @@ export const actions: Actions = {
     const article = await locals.content.getArticle(id);
     if (!article) return fail(404, { error: "Article not found" });
 
-    if (!canDeleteArticle(locals.user, article.authorId)) {
+    if (!canDeleteArticle(user, article.authorId)) {
       return fail(403, { error: "You are not allowed to delete this article" });
     }
 
