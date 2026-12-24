@@ -146,7 +146,7 @@ export function createKvRateLimitStorage(
       const windowMs = rule.window * 1000;
       const t = now();
 
-      let entry: RateLimitEntry | null = null;
+      let entry: RateLimitEntry | null;
       try {
         entry = parseEntry(await kv.get(kvKey));
       } catch (error) {

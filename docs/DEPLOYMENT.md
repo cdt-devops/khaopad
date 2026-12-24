@@ -202,7 +202,7 @@ Receivers get these headers on every attempt: `X-Khaopad-Event` (event name), `X
 
 ### Security headers on static assets
 
-Files served straight from Workers Assets (`/_app/*`, `/favicon.png`, anything in `static/`) never reach the Worker, so `hooks.server.ts` cannot add headers to them. `static/_headers` sets `X-Content-Type-Options`, `X-Frame-Options` and `Referrer-Policy` on them; adapter-cloudflare copies it into the build output and appends its own `/_app/*` cache rules. HSTS is left to the zone setting (Cloudflare → SSL/TLS → Edge Certificates), which also covers Worker responses.
+Files served straight from Workers Assets (`/_app/*`, `/favicon.png`, anything in `static/`) never reach the Worker, so `hooks.server.ts` cannot add headers to them. `_headers` (in the project root; adapter-cloudflare 6 no longer accepts `static/_headers`) sets `X-Content-Type-Options`, `X-Frame-Options` and `Referrer-Policy` on them; adapter-cloudflare copies it into the build output and appends its own `/_app/*` cache rules. HSTS is left to the zone setting (Cloudflare → SSL/TLS → Edge Certificates), which also covers Worker responses.
 
 ---
 
