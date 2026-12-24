@@ -1,7 +1,8 @@
 import { error, redirect } from "@sveltejs/kit";
 import {
+  claimFirstSuperAdmin,
+  discardBootstrapUser,
   hasAnySuperAdmin,
-  promoteToSuperAdmin,
 } from "$lib/server/auth/bootstrap";
 import { createAuth, authEnvFrom } from "$lib/server/auth";
 import type { PageServerLoad, Actions } from "./$types";
@@ -63,8 +64,17 @@ export const actions: Actions = {
       return { ok: false, error: "Sign-up returned no user" };
     }
 
-    // Promote to super_admin because this is the very first account.
-    await promoteToSuperAdmin(platform.env.DB, userId);
+    // Promote to super_admin because this is the very first account —
+    // atomically. The hasAnySuperAdmin() check above is only a fast path:
+    // concurrent submissions all pass it while their passwords hash. The
+    // conditional UPDATE lets exactly one of them win; the others' fresh
+    // accounts (created with the least-privilege default role) are
+    // removed so the email is free again.
+    const won = await claimFirstSuperAdmin(platform.env.DB, userId);
+    if (!won) {
+      await discardBootstrapUser(platform.env.DB, userId);
+      throw error(403, "Sign-up is closed.");
+    }
 
     throw redirect(302, "/admin/login?bootstrapped=1");
   },

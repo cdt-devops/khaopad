@@ -28,8 +28,10 @@ export interface NewsletterConfig {
    *  domain in this address. */
   senderAddress?: string;
   /** When true and resendKey is empty, public signup goes
-   *  single-opt-in (subscribers immediately confirmed). When false,
-   *  public signup is disabled entirely (404 on the public form). */
+   *  single-opt-in (subscribers immediately confirmed). When false OR
+   *  UNSET, public signup without a provider is refused (503). Absent
+   *  used to mean true, which let anyone add any address as a
+   *  confirmed subscriber on an install that never chose this. */
   allowSingleOptIn?: boolean;
 }
 
@@ -47,7 +49,7 @@ export function readNewsletterConfig(settings: SiteSettings): NewsletterConfig {
     senderAddress:
       (settings["newsletter.senderAddress"] as string | undefined) ?? undefined,
     allowSingleOptIn:
-      (settings["newsletter.allowSingleOptIn"] as boolean | undefined) ?? true,
+      (settings["newsletter.allowSingleOptIn"] as boolean | undefined) ?? false,
   };
 }
 

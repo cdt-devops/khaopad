@@ -11,6 +11,7 @@
  * Extracted verbatim from the webhook route's `case "succeeded"` block
  * (v4.6.0); the comments below are the originals.
  */
+import { background, type BackgroundPlatform } from "$lib/server/background";
 import { drizzle } from "drizzle-orm/d1";
 import { and, eq, desc } from "drizzle-orm";
 import { OrderService } from "./order-service";
@@ -28,6 +29,12 @@ export type SettleContext = {
   content: ContentProvider;
   url: URL;
   request: Request;
+  /**
+   * The request's platform, so webhook dispatch and analytics run under
+   * `waitUntil` instead of being cancelled with the response. Optional:
+   * a caller without one still settles, the events are just best-effort.
+   */
+  platform?: BackgroundPlatform;
 };
 
 /**
@@ -58,14 +65,14 @@ export function checkSettlement(
 }
 
 export async function settleBeamPayment(
-  { env, content, url, request }: SettleContext,
+  { env, content, url, request, platform }: SettleContext,
   order: ShopOrderRow,
   providerChargeId: string,
 ) {
   const db = drizzle(env.DB);
   const orderSvc = new OrderService(env.DB, {
     emitEvent: (event, payload) =>
-      void dispatchEvent(content, { event, payload }),
+      background(platform, dispatchEvent(content, { event, payload })),
   });
   const paid = await orderSvc.markPaid({
     orderId: order.id,
@@ -100,23 +107,29 @@ export async function settleBeamPayment(
   // RETRIES land here too, and each one used to re-send the
   // customer their receipt.
   if (paid.justPaid) {
-    sendOrderReceipt(env, paid).catch(() => {
-      /* email module already logs failures */
-    });
+    background(
+      platform,
+      sendOrderReceipt(env, paid).catch(() => {
+        /* email module already logs failures */
+      }),
+    );
   }
   // C4: operator notification (email + LINE Notify) — winner-only
   // via markPaid's CAS flag, so Beam retries never re-notify. Both
   // channels are best-effort and must never fail the webhook; the
   // settings read is wrapped for the same reason.
   if (paid.justPaid) {
-    void (async () => {
-      const settings = await content.getSettings().catch(() => null);
-      await notifyNewOrder(env, paid, {
-        notifyEmail: settings?.shopNotifyEmail ?? null,
-      });
-    })().catch(() => {
-      /* notify module already logs failures */
-    });
+    background(
+      platform,
+      (async () => {
+        const settings = await content.getSettings().catch(() => null);
+        await notifyNewOrder(env, paid, {
+          notifyEmail: settings?.shopNotifyEmail ?? null,
+        });
+      })().catch(() => {
+        /* notify module already logs failures */
+      }),
+    );
   }
   // Fire analytics purchase event. Look up the cart that was
   // ordered to reuse the visitor's session id — otherwise the

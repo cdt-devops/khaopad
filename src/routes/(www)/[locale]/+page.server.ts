@@ -1,3 +1,4 @@
+import { background } from "$lib/server/background";
 import { error } from "@sveltejs/kit";
 import type { PageServerLoad } from "./$types";
 import { SUPPORTED_LOCALES } from "$lib/i18n";
@@ -51,10 +52,9 @@ export const load: PageServerLoad = async ({
 
   if (platform?.env?.DB) {
     const consent = parseConsent(cookies.get(CONSENT_COOKIE));
-    void trackView(
-      platform.env.DB,
-      { path: url.pathname, kind: "home" },
-      consent,
+    background(
+      platform,
+      trackView(platform.env.DB, { path: url.pathname, kind: "home" }, consent),
     );
   }
 

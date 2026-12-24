@@ -11,6 +11,7 @@
  *     refund step rides the EXISTING refund action, which auto-flips a
  *     received return to refunded on success)
  */
+import { background, type BackgroundPlatform } from "$lib/server/background";
 import { error, fail, redirect } from "@sveltejs/kit";
 import { nanoid } from "nanoid";
 import { drizzle } from "drizzle-orm/d1";
@@ -34,10 +35,14 @@ import type { ContentProvider } from "$lib/server/content/types";
 import type { Actions, PageServerLoad } from "./$types";
 
 /** OrderService wired to emit domain events (#113) via core webhooks. */
-function orderServiceWithEvents(db: D1Database, content: ContentProvider) {
+function orderServiceWithEvents(
+  db: D1Database,
+  content: ContentProvider,
+  platform: BackgroundPlatform,
+) {
   return new OrderService(db, {
     emitEvent: (event, payload) =>
-      void dispatchEvent(content, { event, payload }),
+      background(platform, dispatchEvent(content, { event, payload })),
   });
 }
 
@@ -164,7 +169,7 @@ export const actions: Actions = {
     const trackingNumber =
       String(fd.get("trackingNumber") ?? "").trim() || null;
 
-    const svc = orderServiceWithEvents(env.DB, locals.content);
+    const svc = orderServiceWithEvents(env.DB, locals.content, platform);
     const fulfillment = await svc.markFulfilled(params.id, {
       carrier,
       trackingNumber,
@@ -196,7 +201,7 @@ export const actions: Actions = {
       return fail(403, { error: "Forbidden" });
     const env = platform?.env;
     if (!env) return fail(503, { error: "Platform not ready" });
-    const svc = orderServiceWithEvents(env.DB, locals.content);
+    const svc = orderServiceWithEvents(env.DB, locals.content, platform);
     await svc.markDelivered(params.id, { actorEmail: locals.user.email });
     await logAudit(env.DB, locals.user.id, "order.delivered", params.id, {});
     return { success: true, message: "Marked delivered" };
@@ -283,7 +288,7 @@ export const actions: Actions = {
     const idempotencyKey =
       String(fd.get("idempotencyKey") ?? "").trim() || nanoid();
 
-    const svc = orderServiceWithEvents(env.DB, locals.content);
+    const svc = orderServiceWithEvents(env.DB, locals.content, platform);
     const order = await svc.getOrder(params.id);
     if (!order) return fail(404, { error: "Order not found" });
     if (!order.providerChargeId) {
@@ -417,20 +422,23 @@ export const actions: Actions = {
     }
     // Fire refund analytics event. Admin action, so context uses the
     // admin's session id (event dashboards will filter by name only).
-    void track(
-      env.DB,
-      "refund",
-      {
-        orderId: params.id,
-        amountSatang: amount,
-        kind: kind === "refund_full" ? "full" : "partial",
-      },
-      buildEventContext({
-        url,
-        request,
-        sessionId: locals.user.id,
-        userId: locals.user.id,
-      }),
+    background(
+      platform,
+      track(
+        env.DB,
+        "refund",
+        {
+          orderId: params.id,
+          amountSatang: amount,
+          kind: kind === "refund_full" ? "full" : "partial",
+        },
+        buildEventContext({
+          url,
+          request,
+          sessionId: locals.user.id,
+          userId: locals.user.id,
+        }),
+      ),
     );
     return {
       success: true,

@@ -14,6 +14,8 @@
 	import { page } from '$app/state';
 	import Seo from '$lib/components/seo/Seo.svelte';
 	import CookieBanner from '$lib/components/consent/CookieBanner.svelte';
+	import { onMount } from 'svelte';
+	import { loadAnalyticsBeacon, readConsentCookie, type ConsentRecord } from '$lib/consent';
 	import SiteHeader from '$lib/components/www/SiteHeader.svelte';
 	import SiteFooter from '$lib/components/www/SiteFooter.svelte';
 	import { getChrome } from '$lib/components/www/chrome';
@@ -50,6 +52,25 @@
 	 * every deployment — see #174 for why that line is drawn where it is.
 	 */
 	let { children, data }: { children: Snippet; data: LayoutData } = $props();
+
+	// ─── Consent + Web Analytics beacon ─────────────────────────
+	// Consent is read from the visitor's own cookie in the browser, never
+	// from SSR data: cookieless public HTML is edge-cached by URL and
+	// served to everyone (see $lib/server/http/cache-policy.ts). `null`
+	// until mounted, so the banner neither flashes for visitors who have
+	// decided nor hides for those who have not.
+	//
+	// Cloudflare Web Analytics beacon (v1.8): loaded only when the
+	// operator set a cfaToken in /admin/settings AND the visitor opted in
+	// to analytics. The CSP allows its origins only when a token is set.
+	// The first-party D1 page-view counter runs regardless.
+	let consent = $state<ConsentRecord | null>(null);
+	onMount(() => {
+		consent = readConsentCookie(document.cookie);
+	});
+	$effect(() => {
+		if (consent) loadAnalyticsBeacon(document, data.siteSettings?.cfaToken, consent);
+	});
 
 	// Read at render time so a deployment's startup registration is picked up
 	// regardless of module evaluation order.
@@ -196,22 +217,16 @@
 </div>
 
 <!--
-	Cloudflare Web Analytics beacon (v1.8). Only loaded when:
-	- the operator set a token in /admin/settings, AND
-	- the visitor opted in to analytics via the cookie banner.
-	The first-party D1 page-view counter runs regardless.
+	Cookie banner. Rendered only after hydration, once the visitor's own
+	consent cookie has been read: the SSR HTML is shared through the edge
+	cache, so it must not depend on any one visitor's decision.
 -->
-{#if data.siteSettings?.cfaToken && data.consent?.analytics}
-	<script
-		defer
-		src="https://static.cloudflareinsights.com/beacon.min.js"
-		data-cf-beacon={`{"token": "${data.siteSettings.cfaToken}"}`}
-	></script>
+{#if consent}
+	<CookieBanner
+		{consent}
+		onchange={(next) => (consent = next)}
+		privacyHref={data.hasPrivacyPage
+			? localePath(toLocale(data.locale), '/privacy-policy')
+			: undefined}
+	/>
 {/if}
-
-<CookieBanner
-	consent={data.consent}
-	privacyHref={data.hasPrivacyPage
-		? localePath(toLocale(data.locale), '/privacy-policy')
-		: undefined}
-/>

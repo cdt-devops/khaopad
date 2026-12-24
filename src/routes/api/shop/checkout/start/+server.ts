@@ -28,6 +28,7 @@
  *     checkout; resubmitting proceeds without it.
  *   - 400 SHIPPING_ADDRESS_REQUIRED — the cart holds goods that ship.
  */
+import { background } from "$lib/server/background";
 import { error, json } from "@sveltejs/kit";
 import {
   CartService,
@@ -355,7 +356,7 @@ export const POST: RequestHandler = async ({
     // webhook dispatcher (fire-and-forget, no PII in the payload).
     const orderSvc = new OrderService(env.DB, {
       emitEvent: (event, payload) =>
-        void dispatchEvent(locals.content, { event, payload }),
+        background(platform, dispatchEvent(locals.content, { event, payload })),
     });
     // B6 (#108): createFromCart allocates the goods discount across
     // order lines internally via the same pure allocateDiscount() the
@@ -444,20 +445,23 @@ export const POST: RequestHandler = async ({
         /* content provider unavailable — attribution stays undefined */
       }
     }
-    void track(
-      env.DB,
-      "begin_checkout",
-      {
-        cartId: cart.id,
-        itemCount: reservations.reduce((s, r) => s + r.quantity, 0),
-        subtotalSatang: 0, // exact subtotal is on the order; dashboard joins if needed
-      },
-      buildEventContext({
-        url,
-        request,
-        sessionId,
-        userId: locals.user?.id ?? null,
-      }),
+    background(
+      platform,
+      track(
+        env.DB,
+        "begin_checkout",
+        {
+          cartId: cart.id,
+          itemCount: reservations.reduce((s, r) => s + r.quantity, 0),
+          subtotalSatang: 0, // exact subtotal is on the order; dashboard joins if needed
+        },
+        buildEventContext({
+          url,
+          request,
+          sessionId,
+          userId: locals.user?.id ?? null,
+        }),
+      ),
     );
     if (attributedArticleId) {
       // Persist attribution in the cart's discountCode column

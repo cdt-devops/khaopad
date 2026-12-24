@@ -1,5 +1,6 @@
+import { background } from "$lib/server/background";
 import { error, redirect } from "@sveltejs/kit";
-import { marked } from "marked";
+import { renderMarkdown } from "$lib/markdown";
 import { toLocale, SUPPORTED_LOCALES } from "$lib/i18n";
 import { canonicalUrl, resolveOrigin, type PageSeo } from "$lib/seo";
 import { expandBlocks } from "$lib/server/content/blocks";
@@ -52,7 +53,8 @@ export const load: PageServerLoad = async ({
     locals.content,
     locale,
   );
-  const htmlContent = await marked(expanded);
+  // Sanitised: raw HTML in a body is reduced to an allowlist.
+  const htmlContent = renderMarkdown(expanded);
 
   const origin = resolveOrigin(url, platform?.env?.PUBLIC_SITE_URL);
   const canonical = canonicalUrl(origin, `/${locale}/${page.slug}`);
@@ -83,10 +85,13 @@ export const load: PageServerLoad = async ({
 
   if (platform?.env?.DB) {
     const consent = parseConsent(cookies.get(CONSENT_COOKIE));
-    void trackView(
-      platform.env.DB,
-      { path: url.pathname, kind: "page", refId: page.id },
-      consent,
+    background(
+      platform,
+      trackView(
+        platform.env.DB,
+        { path: url.pathname, kind: "page", refId: page.id },
+        consent,
+      ),
     );
   }
 

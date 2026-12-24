@@ -10,6 +10,7 @@
  * Signed-in users share the same endpoints; the cart-service upgrades
  * the cart to the user id automatically.
  */
+import { background } from "$lib/server/background";
 import { error, json } from "@sveltejs/kit";
 import { drizzle } from "drizzle-orm/d1";
 import { eq } from "drizzle-orm";
@@ -110,36 +111,39 @@ export const POST: RequestHandler = async ({
     // Fire add_to_cart tagged with the canonical productId (not the
     // variantId — that broke the per-product dashboard's join).
     // Resolve productId via a single-row select — cheap; fire-and-forget.
-    void (async () => {
-      try {
-        const dbLite = drizzle(env.DB);
-        const variantRow = await dbLite
-          .select({ productId: shopProductVariants.productId })
-          .from(shopProductVariants)
-          .where(eq(shopProductVariants.id, item.variantId))
-          .limit(1)
-          .get();
-        if (!variantRow) return;
-        await track(
-          env.DB,
-          "add_to_cart",
-          {
-            productId: variantRow.productId,
-            variantId: item.variantId,
-            quantity: item.quantity,
-            priceSatang: item.priceSatangAtAdd,
-          },
-          buildEventContext({
-            url,
-            request,
-            sessionId,
-            userId: locals.user?.id ?? null,
-          }),
-        );
-      } catch {
-        /* analytics failure never blocks — swallow */
-      }
-    })();
+    background(
+      platform,
+      (async () => {
+        try {
+          const dbLite = drizzle(env.DB);
+          const variantRow = await dbLite
+            .select({ productId: shopProductVariants.productId })
+            .from(shopProductVariants)
+            .where(eq(shopProductVariants.id, item.variantId))
+            .limit(1)
+            .get();
+          if (!variantRow) return;
+          await track(
+            env.DB,
+            "add_to_cart",
+            {
+              productId: variantRow.productId,
+              variantId: item.variantId,
+              quantity: item.quantity,
+              priceSatang: item.priceSatangAtAdd,
+            },
+            buildEventContext({
+              url,
+              request,
+              sessionId,
+              userId: locals.user?.id ?? null,
+            }),
+          );
+        } catch {
+          /* analytics failure never blocks — swallow */
+        }
+      })(),
+    );
     return json({ ok: true, item });
   } catch (err) {
     if (err instanceof CartError) {
