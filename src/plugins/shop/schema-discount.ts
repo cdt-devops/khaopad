@@ -114,6 +114,15 @@ export const shopDiscountRedemptions = sqliteTable(
     /** How much this code took off — snapshotted at redemption time. */
     amountSatang: integer("amount_satang").notNull(),
     redeemedAt: text("redeemed_at").notNull(),
+    /**
+     * 0038: 'reserved' while the order is unpaid — it already counts
+     * against the caps, so N open checkouts cannot all claim a
+     * single-use code — and 'redeemed' once the order is paid. A
+     * reservation is deleted when its order is cancelled or expires.
+     */
+    status: text("status", { enum: ["reserved", "redeemed"] })
+      .notNull()
+      .default("redeemed"),
   },
   (t) => ({
     pk: primaryKey({ columns: [t.discountId, t.orderId] }),

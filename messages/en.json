@@ -500,6 +500,11 @@
   "shop_err_checkout_failed": "Checkout failed",
   "shop_err_payment_provider": "Payment provider failed",
   "shop_err_network": "Network error",
+  "shop_err_price_changed": "Prices in your cart have changed. Check the new total, then place your order again.",
+  "shop_err_discount_used_up": "Your discount code was just used up. Place your order again to continue without it.",
+  "shop_err_shipping_address_required": "Enter a shipping address to continue.",
+  "shop_err_checkout_in_progress": "This order is already being placed. Wait a moment, then try again.",
+  "shop_err_item_unavailable": "An item in your cart is no longer available. Remove it to continue.",
   "shop_lookup_title": "Look up your order",
   "shop_order_number": "Order number",
   "shop_lookup_email": "Email used at checkout",
@@ -858,6 +863,10 @@
   "cms_reset_password_missing_token": "This page needs a reset link from your email to work.",
   "cms_forgot_password_invalid_email": "Enter a valid email address.",
   "cms_rate_limited": "Too many attempts. Wait a moment and try again.",
+  "pagination_label": "Pagination",
+  "pagination_prev": "Previous",
+  "pagination_next": "Next",
+  "pagination_page_of": "Page {page} of {total}",
   "shop_bis_check_email": "Almost done — check your inbox and click the link to confirm.",
   "shop_err_rate_limited": "Too many attempts. Please wait a few minutes and try again."
 }

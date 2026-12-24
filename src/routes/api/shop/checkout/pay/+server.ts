@@ -202,6 +202,49 @@ export const POST: RequestHandler = async ({
     }
   };
 
+  // The order must still HOLD its stock before a new charge is minted.
+  // Holds lapse after 15 minutes; a customer coming back later used to
+  // get a fresh charge for units the sweep had already given to someone
+  // else (both orders then paid for one unit). Lapsed holds are re-taken
+  // through the oversell-safe CAS; if the units are gone the order is
+  // cancelled (releasing whatever it still held) and no charge is made.
+  // Fails closed: a payment is never started on unknown stock.
+  {
+    const cartSvc = new CartService(env.DB);
+    let held: Awaited<ReturnType<CartService["reacquireOrderHolds"]>>;
+    try {
+      held = await cartSvc.reacquireOrderHolds(order.id);
+    } catch (err) {
+      console.error(
+        `[shop.pay] could not verify stock holds for ${order.orderNumber}:`,
+        err instanceof Error ? err.message : err,
+      );
+      return json(
+        {
+          ok: false,
+          code: "STOCK_CHECK_FAILED",
+          message: "Could not confirm stock for this order — try again.",
+        },
+        { status: 503 },
+      );
+    }
+    if (!held.ok) {
+      await orderSvc.markCancelled({
+        orderId: order.id,
+        reason: "Cancelled at payment: stock no longer available",
+      });
+      return json(
+        {
+          ok: false,
+          code: "OUT_OF_STOCK",
+          message:
+            "Sorry — an item in this order sold out while it was unpaid. The order has been cancelled.",
+        },
+        { status: 409 },
+      );
+    }
+  }
+
   const persistProviderName = async () => {
     if (provider.name !== (order.providerName ?? "beam")) {
       await drizzle(env.DB)

@@ -16,10 +16,13 @@
 		type SortDirection
 	} from '$lib/components/admin';
 	import { FileText } from 'lucide-svelte';
+	import PageNav from '$lib/components/PageNav.svelte';
 	import type { ArticleRecord } from '$lib/server/content/types';
 
 	type Data = {
 		articles: { items: ArticleRecord[] };
+		page: number;
+		totalPages: number;
 		status: ArticleRecord['status'] | null;
 		search: string;
 		sort: string | null;
@@ -141,4 +144,6 @@
 			</p>
 		{/snippet}
 	</DataTable>
+
+	<PageNav page={data.page} totalPages={data.totalPages} class="mt-4" />
 </PageShell>

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { isoToLocalInput, localInputOffset, TZ_OFFSET_FIELD } from '$lib/datetime-local';
 	import { resolve } from '$app/paths';
 	import { enhance } from '$app/forms';
 	import * as m from '$lib/paraglide/messages';
@@ -77,21 +78,6 @@
 			formState?.values?.commentsMode ?? existing?.commentsMode ?? 'inherit',
 	});
 
-	/**
-	 * Convert an ISO timestamp string into the format `<input type="datetime-local">`
-	 * accepts (`YYYY-MM-DDTHH:mm`). Returns `null` for missing input. The browser
-	 * will then re-emit it back to us as the same shape on submit.
-	 */
-	function isoToLocalInput(iso: string | null | undefined): string | null {
-		if (!iso) return null;
-		const d = new Date(iso);
-		if (Number.isNaN(d.getTime())) return null;
-		const pad = (n: number) => n.toString().padStart(2, '0');
-		return (
-			`${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}` +
-			`T${pad(d.getHours())}:${pad(d.getMinutes())}`
-		);
-	}
 	const seed = initialValues();
 
 	let titleEn = $state(seed.titleEn);
@@ -404,6 +390,9 @@
 				bind:value={publishedAtLocal}
 				class="mt-1 w-full px-3 py-2 border border-input rounded-md bg-background text-sm"
 			/>
+			<!-- The browser's UTC offset for this instant, so the server reads the
+				zone-less value in the editor's zone rather than its own. -->
+			<input type="hidden" name={TZ_OFFSET_FIELD} value={localInputOffset(publishedAtLocal)} />
 			<span class="text-xs text-muted-foreground">{m.cms_published_at_help()}</span>
 			{#if scheduledNotice}
 				<span class="mt-1 inline-flex items-center gap-1.5 text-xs font-medium text-amber-700">

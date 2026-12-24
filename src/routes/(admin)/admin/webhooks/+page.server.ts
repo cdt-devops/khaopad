@@ -5,7 +5,21 @@ import {
   listKnownWebhookEvents,
   type WebhookEvent,
 } from "$lib/server/content/types";
+import { dev } from "$app/environment";
+import { siteHostsFrom, validateWebhookUrl } from "$lib/server/webhooks/url";
 import type { Actions, PageServerLoad } from "./$types";
+
+/** Same rules for create and update (update used to skip them). */
+function checkUrl(
+  raw: string,
+  requestUrl: URL,
+  env: App.Platform["env"] | undefined,
+) {
+  return validateWebhookUrl(raw, {
+    allowHttp: dev,
+    siteHosts: siteHostsFrom(requestUrl, env),
+  });
+}
 
 /**
  * `/admin/webhooks` — admin+ only. Lists registered webhooks. Creating
@@ -33,7 +47,7 @@ function parseEvents(form: FormData): WebhookEvent[] {
 }
 
 export const actions: Actions = {
-  create: async ({ request, locals, platform }) => {
+  create: async ({ request, locals, platform, url: requestUrl }) => {
     if (!locals.user) throw redirect(302, "/admin/login");
     if (!canManageUsers(locals.user)) return fail(403, { error: "Forbidden" });
     const fd = await request.formData();
@@ -44,9 +58,8 @@ export const actions: Actions = {
     if (!label || !url) {
       return fail(400, { error: "Label and URL are required." });
     }
-    if (!url.startsWith("https://") && !url.startsWith("http://")) {
-      return fail(400, { error: "URL must start with http:// or https://" });
-    }
+    const checked = checkUrl(url, requestUrl, platform?.env);
+    if (!checked.ok) return fail(400, { error: checked.error });
     if (events.length === 0) {
       return fail(400, { error: "Pick at least one event." });
     }
@@ -69,7 +82,7 @@ export const actions: Actions = {
     return { ok: true, webhookId: webhook.id };
   },
 
-  update: async ({ request, locals, platform }) => {
+  update: async ({ request, locals, platform, url: requestUrl }) => {
     if (!locals.user) throw redirect(302, "/admin/login");
     if (!canManageUsers(locals.user)) return fail(403, { error: "Forbidden" });
     const fd = await request.formData();
@@ -81,6 +94,8 @@ export const actions: Actions = {
     if (!id || !label || !url) {
       return fail(400, { error: "Missing required fields." });
     }
+    const checked = checkUrl(url, requestUrl, platform?.env);
+    if (!checked.ok) return fail(400, { error: checked.error });
     if (events.length === 0) {
       return fail(400, { error: "Pick at least one event." });
     }

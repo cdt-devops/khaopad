@@ -11,9 +11,15 @@
  *      validates again (window, per-customer cap, subtotal minimum),
  *      computes the discount amount, and stores it on the order row
  *      via `discountSatang` (existing column from v3.2).
- *   3. Beam webhook markPaid handler records the redemption row
- *      once the order is paid — that's the moment the code should
- *      count against `maxRedemptions`.
+ *   3. createFromCart RESERVES the redemption (0038) in the same
+ *      statement that checks the caps — `reserveRedemption()` — so N
+ *      concurrent unpaid checkouts cannot all claim a single-use code.
+ *      A reserved row counts against `maxRedemptions` and
+ *      `maxPerCustomer` exactly like a redeemed one.
+ *   4. markPaid finalises it (`finalizeRedemption()`), for every
+ *      payment provider; markCancelled / pending-order expiry release
+ *      it (`releaseRedemption()`) so an abandoned checkout gives the
+ *      code back.
  *
  * All validation errors return typed DiscountError so the UI can
  * surface a specific message ("code expired", "you've already used
@@ -60,8 +66,9 @@ export type DiscountContext = {
 
 /**
  * Look up a discount code by user-typed string + validate it against
- * the cart context. Does NOT record a redemption — that happens only
- * on payment success in `recordRedemption()`.
+ * the cart context. Does NOT record a redemption — the authoritative,
+ * race-free cap check is `reserveRedemption()` at order creation; this
+ * is the early, friendly answer for the cart page.
  *
  * D3: only `method='code'` rows match — automatic discounts carry an
  * auto-generated sentinel code that must never be redeemable by
@@ -289,8 +296,122 @@ export function chooseBestDiscount(
 }
 
 /**
- * Record a redemption on payment success. Idempotent — composite PK
- * on (discountId, orderId) means a webhook retry inserts nothing new.
+ * Atomically claim one use of a discount for an order that is about to
+ * be created (0038). The cap checks and the insert are ONE statement —
+ * `INSERT ... SELECT ... WHERE (count) < cap` — so two checkouts racing
+ * for the last use of a code cannot both succeed: SQLite (and D1)
+ * execute a statement atomically, and the loser's insert selects no row
+ * (`changes === 0`).
+ *
+ * Counting mirrors `evaluateDiscountAgainstContext`: every row (reserved
+ * or redeemed) counts toward `max_redemptions`; `max_per_customer` is
+ * keyed by user id when signed in, else by lowercased email.
+ *
+ * Returns true when the use was claimed (or this order already holds
+ * it — idempotent on the (discount_id, order_id) primary key).
+ */
+export async function reserveRedemption(
+  d1: D1Database,
+  input: {
+    discountId: string;
+    orderId: string;
+    userId?: string | null;
+    userEmail?: string | null;
+    amountSatang: number;
+  },
+): Promise<boolean> {
+  const userId = input.userId ?? null;
+  const email = input.userEmail?.trim().toLowerCase() || null;
+  const result = await d1
+    .prepare(
+      `INSERT OR IGNORE INTO shop_discount_redemptions
+         (discount_id, order_id, user_id, user_email, amount_satang, redeemed_at, status)
+       SELECT d.id, ?2, ?3, ?4, ?5, ?6, 'reserved'
+       FROM shop_discount_codes d
+       WHERE d.id = ?1
+         AND (d.max_redemptions IS NULL
+              OR (SELECT COUNT(*) FROM shop_discount_redemptions r
+                  WHERE r.discount_id = ?1) < d.max_redemptions)
+         AND (d.max_per_customer IS NULL
+              OR (?3 IS NULL AND ?4 IS NULL)
+              OR (SELECT COUNT(*) FROM shop_discount_redemptions r
+                  WHERE r.discount_id = ?1
+                    AND CASE WHEN ?3 IS NOT NULL THEN r.user_id = ?3
+                             ELSE r.user_email = ?4 END) < d.max_per_customer)`,
+    )
+    .bind(
+      input.discountId,
+      input.orderId,
+      userId,
+      email,
+      input.amountSatang,
+      new Date().toISOString(),
+    )
+    .run();
+  if (((result.meta as { changes?: number })?.changes ?? 0) > 0) return true;
+  // 0 changes: either the cap is reached, or this order already holds
+  // the use (a replay). Only the latter is a success.
+  const existing = await d1
+    .prepare(
+      `SELECT 1 AS held FROM shop_discount_redemptions
+       WHERE discount_id = ?1 AND order_id = ?2`,
+    )
+    .bind(input.discountId, input.orderId)
+    .first<{ held: number }>();
+  return Boolean(existing);
+}
+
+/**
+ * Give back a RESERVED use when its order is cancelled or expires.
+ * Redeemed (paid) uses are never released here — a refund does not
+ * hand a single-use code back. Idempotent.
+ */
+export async function releaseRedemption(
+  d1: D1Database,
+  orderId: string,
+): Promise<void> {
+  await d1
+    .prepare(
+      `DELETE FROM shop_discount_redemptions
+       WHERE order_id = ?1 AND status = 'reserved'`,
+    )
+    .bind(orderId)
+    .run();
+}
+
+/**
+ * Finalise an order's redemption at payment: a reserved row flips to
+ * 'redeemed'; when there is no row at all (the reservation was released
+ * because the order expired, then the money arrived anyway) one is
+ * inserted — the customer paid the discounted total, so the use counts
+ * even if that takes the code past its cap. Idempotent.
+ */
+export async function finalizeRedemption(
+  d1: D1Database,
+  input: {
+    discountId: string;
+    orderId: string;
+    userId?: string | null;
+    userEmail?: string | null;
+    amountSatang: number;
+  },
+): Promise<void> {
+  const now = new Date().toISOString();
+  const flipped = await d1
+    .prepare(
+      `UPDATE shop_discount_redemptions
+       SET status = 'redeemed', redeemed_at = ?3
+       WHERE discount_id = ?1 AND order_id = ?2 AND status = 'reserved'`,
+    )
+    .bind(input.discountId, input.orderId, now)
+    .run();
+  if (((flipped.meta as { changes?: number })?.changes ?? 0) > 0) return;
+  await recordRedemption(d1, input);
+}
+
+/**
+ * Record a redeemed use directly. Idempotent — composite PK on
+ * (discountId, orderId) means a webhook retry inserts nothing new.
  * Callers do NOT need to wrap this in a try/catch for double-fire;
  * the `INSERT OR IGNORE` semantics handle it.
  */
@@ -310,8 +431,8 @@ export async function recordRedemption(
   await d1
     .prepare(
       `INSERT OR IGNORE INTO shop_discount_redemptions
-         (discount_id, order_id, user_id, user_email, amount_satang, redeemed_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6)`,
+         (discount_id, order_id, user_id, user_email, amount_satang, redeemed_at, status)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'redeemed')`,
     )
     .bind(
       input.discountId,

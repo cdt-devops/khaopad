@@ -492,6 +492,8 @@ function fakeOrder(): OrderWithItems {
     cancelledAt: null,
     externalSource: null,
     externalId: null,
+    cartId: null,
+    discountId: null,
     items: [
       {
         id: "li-1",
