@@ -109,7 +109,7 @@ How the migration folder works:
 
 - `drizzle.config.ts` points drizzle-kit at `schema.ts` only. drizzle-kit diffs it against the **newest** snapshot in `drizzle/meta/` and numbers the new file `last journal idx + 1`.
 - Many migrations are hand-written: FTS5 tables and triggers, data fixes, and every plugin table (plugin schema files are not in `drizzle.config.ts`). They need a `_journal.json` entry whose `idx` equals the file prefix, and no snapshot.
-- A hand-written migration that **also** changes a `schema.ts` table must update the snapshot too. Edit `schema.ts`, run `pnpm db:generate --custom --name <desc>` (writes an empty SQL file, the journal entry and a fresh snapshot), then write the SQL into that file.
+- A hand-written migration that **also** changes a `schema.ts` table must update the snapshot too. Edit `schema.ts`, run `pnpm db:generate --name <desc>` (writes the SQL file, the journal entry and a snapshot of the new schema), then replace the generated SQL with the hand-written version. Do not use `--custom` for this: it copies the previous snapshot unchanged, so the snapshot test below keeps failing. drizzle-kit stamps the journal `when` with the current time; matching the neighbouring entries keeps the journal tidy but is not required.
 - `src/lib/server/content/drizzle-snapshot.node.test.ts` fails when `schema.ts` and the newest snapshot disagree, or when a journal `idx` does not match its file prefix.
 
 ## The ContentProvider interface

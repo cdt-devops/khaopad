@@ -19,7 +19,9 @@ import {
   rateLimitKey,
   shopRateLimitsEnabled,
   type RateLimitD1,
+  type RateLimitStore,
 } from "$lib/server/shop/rate-limit";
+import { hashIp } from "$lib/server/forms";
 import { canViewOrder, grantOrderAccess } from "$lib/server/shop/order-access";
 import {
   BIS_UNCONFIRMED_TTL_MS,
@@ -39,6 +41,12 @@ import {
   verifyRestoreToken,
 } from "./abandoned-cart-email";
 import { CartService } from "./cart-service";
+import {
+  actions as cartActions,
+  load as cartLoad,
+} from "../../routes/(www)/[locale]/cart/+page.server";
+
+vi.mock("$app/environment", () => ({ dev: false }));
 
 const MIGRATIONS_DIR = new URL("../../../drizzle", import.meta.url).pathname;
 const SECRET = "test-secret-at-least-32-characters-long";
@@ -139,11 +147,15 @@ afterEach(() => {
 });
 
 const rule = { bucket: "test", limit: 3, windowMs: 60_000 };
+const store = (): RateLimitStore => ({
+  db: d1 as unknown as RateLimitD1,
+  secret: SECRET,
+});
 
 describe("shop rate limiter (D1)", () => {
   it("allows `limit` hits per window, then refuses until it passes", async () => {
     const t = 1_000_000;
-    const db = d1 as unknown as RateLimitD1;
+    const db = store();
     expect(await hitRateLimit(db, rule, "1.2.3.4", t)).toBe(true);
     expect(await hitRateLimit(db, rule, "1.2.3.4", t + 1)).toBe(true);
     expect(await hitRateLimit(db, rule, "1.2.3.4", t + 2)).toBe(true);
@@ -157,23 +169,53 @@ describe("shop rate limiter (D1)", () => {
   });
 
   it("concurrent hits never exceed the limit", async () => {
-    const db = d1 as unknown as RateLimitD1;
+    const db = store();
     const results = await Promise.all(
       Array.from({ length: 10 }, () => hitRateLimit(db, rule, "9.9.9.9", 5)),
     );
     expect(results.filter(Boolean)).toHaveLength(3);
   });
 
-  it("stores only hashed keys", async () => {
-    const db = d1 as unknown as RateLimitD1;
-    await hitRateLimit(db, rule, "Buyer@Example.com", 1);
+  it("stores only keyed hashes", async () => {
+    await hitRateLimit(store(), rule, "Buyer@Example.com", 1);
     const keys = sqlite
       .prepare(`SELECT key FROM shop_rate_limits`)
       .all()
       .map((r) => (r as { key: string }).key);
-    expect(keys).toEqual([await rateLimitKey("test", "buyer@example.com")]);
-    expect(keys[0]).toMatch(/^test:[0-9a-f]{64}$/);
+    expect(keys).toEqual([
+      await rateLimitKey("test", "buyer@example.com", SECRET),
+    ]);
+    expect(keys[0]).toMatch(/^test:[0-9a-f]{16}$/);
     expect(keys[0]).not.toContain("example");
+  });
+
+  it("keys the hash with the app secret (same scheme as hashIp)", async () => {
+    const keyed = await rateLimitKey("test", "1.2.3.4", SECRET);
+    // An unkeyed digest — what a brute-forcer can precompute for every
+    // IPv4 address — does not match a stored key.
+    expect(keyed).not.toBe(await rateLimitKey("test", "1.2.3.4"));
+    expect(keyed).toBe(`test:${await hashIp("test:1.2.3.4", SECRET)}`);
+    // Another secret (another install) gives unrelated keys.
+    expect(keyed).not.toBe(await rateLimitKey("test", "1.2.3.4", "other"));
+    // Counters written under one secret are not read under another: the
+    // limit is per install, and rotating the secret resets the windows.
+    for (let i = 0; i < 3; i++)
+      await hitRateLimit(store(), rule, "1.2.3.4", 10);
+    expect(await isRateLimited(store(), rule, "1.2.3.4", 11)).toBe(true);
+    expect(
+      await isRateLimited(
+        { db: store().db, secret: "rotated" },
+        rule,
+        "1.2.3.4",
+        11,
+      ),
+    ).toBe(false);
+  });
+
+  it("still limits without a secret (unkeyed fallback)", async () => {
+    const bare = { db: store().db };
+    for (let i = 0; i < 3; i++) await hitRateLimit(bare, rule, "1.2.3.4", 10);
+    expect(await hitRateLimit(bare, rule, "1.2.3.4", 11)).toBe(false);
   });
 
   it("fails open when the database errors", async () => {
@@ -183,15 +225,15 @@ describe("shop rate limiter (D1)", () => {
       },
     } as unknown as RateLimitD1;
     vi.spyOn(console, "warn").mockImplementation(() => {});
-    expect(await hitRateLimit(broken, rule, "x")).toBe(true);
-    expect(await isRateLimited(broken, rule, "x")).toBe(false);
+    const db = { db: broken, secret: SECRET };
+    expect(await hitRateLimit(db, rule, "x")).toBe(true);
+    expect(await isRateLimited(db, rule, "x")).toBe(false);
   });
 
   it("prunes old windows", async () => {
-    const db = d1 as unknown as RateLimitD1;
-    await hitRateLimit(db, rule, "old", 0);
-    await hitRateLimit(db, rule, "new", 100 * 60 * 60 * 1000);
-    expect(await pruneRateLimits(db, 100 * 60 * 60 * 1000)).toBe(1);
+    await hitRateLimit(store(), rule, "old", 0);
+    await hitRateLimit(store(), rule, "new", 100 * 60 * 60 * 1000);
+    expect(await pruneRateLimits(store().db, 100 * 60 * 60 * 1000)).toBe(1);
   });
 
   it("SHOP_RATE_LIMITS=off disables it", () => {
@@ -208,7 +250,7 @@ describe("order access — email proof throttle", () => {
   };
 
   it("after too many wrong emails, even the right one is refused", async () => {
-    const throttle = { db: d1 as unknown as RateLimitD1, ip: "1.2.3.4" };
+    const throttle = { store: store(), ip: "1.2.3.4" };
     const view = (email: string, cookies = jar()) =>
       canViewOrder({
         order,
@@ -243,7 +285,7 @@ describe("order access — email proof throttle", () => {
   });
 
   it("an absent email is not counted as a failure", async () => {
-    const throttle = { db: d1 as unknown as RateLimitD1, ip: "1.2.3.4" };
+    const throttle = { store: store(), ip: "1.2.3.4" };
     for (let i = 0; i < 20; i++) {
       await canViewOrder({
         order,
@@ -590,7 +632,131 @@ describe("abandoned-checkout recovery", () => {
     const svc = new CartService(d1);
     const lapsed = await lapsedCheckout("a@example.com", NOW);
     const mine = await svc.ensureCart({ sessionId: "visitor" });
+    expect(await svc.isRecoveredCartRestorable(lapsed)).toBe(false);
     expect(await svc.restoreRecoveredCart(lapsed, mine.id, now)).toBeNull();
+  });
+
+  describe("cart page: the link only offers, the button restores", () => {
+    type LoadEvent = Parameters<typeof cartLoad>[0];
+    type RestoreEvent = Parameters<typeof cartActions.restore>[0];
+    const env = () => ({ DB: d1, BETTER_AUTH_SECRET: SECRET });
+
+    function getCart(token: string, cookies: Cookies) {
+      const url = new URL("https://shop.example.com/en/cart");
+      url.searchParams.set("restore", token);
+      return cartLoad({
+        platform: { env: env() },
+        cookies,
+        locals: { user: null },
+        depends: () => {},
+        url,
+      } as unknown as LoadEvent) as Promise<{
+        items: unknown[];
+        restoreOffer: { token: string } | { invalid: true } | null;
+      }>;
+    }
+
+    async function postRestore(token: string, cookies: Cookies) {
+      const body = new FormData();
+      body.set("token", token);
+      try {
+        const result = await cartActions.restore({
+          request: new Request("https://shop.example.com/en/cart?/restore", {
+            method: "POST",
+            body,
+          }),
+          platform: { env: env() },
+          cookies,
+          locals: { user: null },
+          url: new URL("https://shop.example.com/en/cart?/restore"),
+        } as unknown as RestoreEvent);
+        return { result };
+      } catch (thrown) {
+        return { thrown: thrown as { status: number; location: string } };
+      }
+    }
+
+    const sourceStatus = (id: string) =>
+      (
+        sqlite
+          .prepare(`SELECT status FROM shop_carts WHERE id = ?`)
+          .get(id) as {
+          status: string;
+        }
+      ).status;
+
+    it("a link scanner's GETs consume nothing; the customer's POST restores once", async () => {
+      const svc = new CartService(d1);
+      const lapsed = await lapsedCheckout("a@example.com", NOW);
+      await svc.markRecoveryEmailSent(lapsed, now);
+      const token = await signRestoreToken(SECRET, lapsed);
+      const cartsBefore = sqlite
+        .prepare(`SELECT count(*) AS n FROM shop_carts`)
+        .get() as { n: number };
+
+      // A mail scanner (no cookies) and a link previewer fetch the link.
+      const scanner = jar();
+      for (let i = 0; i < 3; i++) {
+        const page = await getCart(token, scanner);
+        expect(page.restoreOffer).toEqual({ token });
+      }
+      expect(scanner.getAll()).toEqual([]); // no cart cookie minted
+      expect(sourceStatus(lapsed)).toBe("expired"); // token not used up
+      expect(
+        sqlite.prepare(`SELECT count(*) AS n FROM shop_carts`).get(),
+      ).toEqual(cartsBefore); // no cart row created
+
+      // The customer opens the link and presses the button.
+      const customer = jar();
+      expect((await getCart(token, customer)).restoreOffer).toEqual({ token });
+      const { thrown } = await postRestore(token, customer);
+      expect(thrown?.status).toBe(303);
+      expect(thrown?.location).toBe("/en/cart"); // token dropped from the URL
+      expect(sourceStatus(lapsed)).toBe("abandoned");
+      const sessionId = customer.get("khaopad_shop_cart");
+      expect(sessionId).toBeTruthy();
+      const mine = await svc.findCart({ sessionId: sessionId!, userId: null });
+      expect(
+        (await svc.listCartItems(mine!.id)).map((i) => [
+          i.variantId,
+          i.quantity,
+        ]),
+      ).toEqual([["var-1", 2]]);
+
+      // Still single use: the link now says so, and a replayed POST
+      // (or a forwarded link) restores nothing and mints no cart.
+      expect((await getCart(token, jar())).restoreOffer).toEqual({
+        invalid: true,
+      });
+      const stranger = jar();
+      const replay = await postRestore(token, stranger);
+      expect(replay.thrown).toBeUndefined();
+      expect(replay.result).toMatchObject({
+        status: 410,
+        data: { restoreInvalid: true },
+      });
+      expect(stranger.getAll()).toEqual([]);
+    });
+
+    it("an expired or forged token is refused on GET and POST", async () => {
+      const svc = new CartService(d1);
+      const lapsed = await lapsedCheckout("a@example.com", NOW);
+      await svc.markRecoveryEmailSent(lapsed, now);
+      const expired = await signRestoreToken(
+        SECRET,
+        lapsed,
+        Date.now() - RESTORE_TOKEN_TTL_MS - 1,
+      );
+      const forged = await signRestoreToken("not-the-secret", lapsed);
+      for (const token of [expired, forged, "garbage"]) {
+        expect((await getCart(token, jar())).restoreOffer).toEqual({
+          invalid: true,
+        });
+        const { result } = await postRestore(token, jar());
+        expect(result).toMatchObject({ status: 410 });
+      }
+      expect(sourceStatus(lapsed)).toBe("expired");
+    });
   });
 });
 
@@ -639,6 +805,9 @@ describe("route wiring (source)", () => {
     );
     const cart = read("(www)/[locale]/cart/+page.server.ts");
     expect(cart).toMatch(/verifyRestoreToken\(/);
-    expect(cart).toMatch(/restoreRecoveredCart\(/);
+    // Consumed only by the POST action, never by the load (GET).
+    const [loadSrc, actionsSrc] = cart.split("export const actions");
+    expect(loadSrc).not.toMatch(/restoreRecoveredCart\(/);
+    expect(actionsSrc).toMatch(/restoreRecoveredCart\(/);
   });
 });

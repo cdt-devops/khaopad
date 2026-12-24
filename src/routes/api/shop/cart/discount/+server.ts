@@ -28,6 +28,7 @@ import {
   hitRateLimit,
   isRateLimited,
   shopRateLimitsEnabled,
+  rateLimitStore,
 } from "$lib/server/shop/rate-limit";
 import type { RequestHandler } from "./$types";
 
@@ -68,7 +69,11 @@ export const POST: RequestHandler = async ({
   const ip = clientIp(request);
   if (
     limitOn &&
-    (await isRateLimited(env.DB, SHOP_RATE_LIMITS.discountFailures, ip))
+    (await isRateLimited(
+      rateLimitStore(env),
+      SHOP_RATE_LIMITS.discountFailures,
+      ip,
+    ))
   ) {
     return json(RATE_LIMITED_BODY, { status: 429 });
   }
@@ -95,7 +100,11 @@ export const POST: RequestHandler = async ({
 
   if (!outcome.ok) {
     if (limitOn) {
-      await hitRateLimit(env.DB, SHOP_RATE_LIMITS.discountFailures, ip);
+      await hitRateLimit(
+        rateLimitStore(env),
+        SHOP_RATE_LIMITS.discountFailures,
+        ip,
+      );
     }
     return json(
       { ok: false, code: outcome.reason, message: outcome.message },

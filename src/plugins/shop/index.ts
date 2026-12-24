@@ -96,7 +96,10 @@ registerNavGroup({
 // D5: finance report lives in the MAIN group beside the dashboard (it
 // reports on the whole store, not just the shop plugin's admin CRUD).
 // registerNavItem appends after the core "main" items and is idempotent
-// on href, so repeated plugin boots are safe.
+// on href, so repeated plugin boots are safe. This module usually
+// evaluates BEFORE core registers "main" (the plugin import in
+// sidebar-nav.ts is hoisted); the registry queues the item and attaches
+// it when "main" is created, so it is not dropped.
 registerNavItem("main", {
   href: "/admin/reports",
   label: m.shop_report_title,

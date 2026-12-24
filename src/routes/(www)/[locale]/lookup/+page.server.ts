@@ -14,6 +14,7 @@ import {
   hitRateLimit,
   isRateLimited,
   shopRateLimitsEnabled,
+  rateLimitStore,
 } from "$lib/server/shop/rate-limit";
 import type { Actions } from "./$types";
 
@@ -36,13 +37,13 @@ export const actions: Actions = {
     const limitOn = shopRateLimitsEnabled(env);
     const ip = clientIp(request);
     const rule = SHOP_RATE_LIMITS.orderEmailFailures;
-    if (limitOn && (await isRateLimited(env.DB, rule, ip))) {
+    if (limitOn && (await isRateLimited(rateLimitStore(env), rule, ip))) {
       return fail(429, { errorCode: "rate_limited" as const });
     }
     const svc = new OrderService(env.DB);
     const order = await svc.getOrderByNumber(orderNumber, email);
     if (!order) {
-      if (limitOn) await hitRateLimit(env.DB, rule, ip);
+      if (limitOn) await hitRateLimit(rateLimitStore(env), rule, ip);
       return fail(404, { errorCode: "not_found" as const });
     }
     throw redirect(

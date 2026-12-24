@@ -1388,6 +1388,24 @@ export class CartService {
   }
 
   /**
+   * Whether `sourceCartId` can still be restored, WITHOUT claiming it.
+   * The cart page's GET uses this to offer the restore; only the POST
+   * that follows (a click) calls {@link restoreRecoveredCart}, which
+   * re-checks atomically. Same conditions as that claim.
+   */
+  async isRecoveredCartRestorable(sourceCartId: string): Promise<boolean> {
+    const row = await this.d1
+      .prepare(
+        `SELECT 1 AS ok FROM shop_carts
+         WHERE id = ?1 AND status = 'expired'
+           AND recovery_email_sent_at IS NOT NULL`,
+      )
+      .bind(sourceCartId)
+      .first<{ ok: number }>();
+    return !!row;
+  }
+
+  /**
    * Restore a recovered cart's items into `targetCartId` (the visitor's
    * own current cart). Single-use: the source cart is retired with a
    * conditional UPDATE first, so a second click — or a forwarded link —
