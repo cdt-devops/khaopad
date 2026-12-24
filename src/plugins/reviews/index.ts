@@ -15,9 +15,10 @@
  *   (open strings via the AuditAction widening)
  *
  * Depends on @khaopad/plugin-shop (reviews are of shop products and
- * verified-purchase matching reads shop_orders). Registration order in
- * registrations.ts/runtime.ts puts reviews AFTER shop so the "Shop"
- * nav group exists when registerNavItem targets it.
+ * verified-purchase matching reads shop_orders). registrations.ts and
+ * runtime.ts list reviews AFTER shop, but the nav item no longer
+ * depends on that: registerNavItem queues it until the "shop" group is
+ * registered.
  */
 import { Star } from "lucide-svelte";
 import { defineKhaopadPlugin } from "$lib/plugins/types";

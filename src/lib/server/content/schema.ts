@@ -1,3 +1,4 @@
+import { sql } from "drizzle-orm";
 import {
   sqliteTable,
   text,
@@ -225,8 +226,12 @@ export const mediaFolders = sqliteTable("media_folders", {
 export const siteSettings = sqliteTable("site_settings", {
   key: text("key").primaryKey(),
   value: text("value").notNull(), // JSON string
+  // The SQL default (0042) covers raw-SQL writers such as seed scripts and
+  // `wrangler d1 execute`; it produces the same ISO-8601 UTC shape as
+  // `toISOString()`. Drizzle inserts still go through `$defaultFn`.
   updatedAt: text("updated_at")
     .notNull()
+    .default(sql`(strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))`)
     .$defaultFn(() => new Date().toISOString()),
 });
 

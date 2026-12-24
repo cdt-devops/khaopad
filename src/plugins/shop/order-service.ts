@@ -1004,6 +1004,28 @@ export class OrderService {
   }
 
   /**
+   * A paid order whose inventory write failed (a D1 error while claiming
+   * the hold or moving the stock). The payment stands; the stock levels
+   * may not reflect this sale, so the operator is told on the order
+   * timeline instead of only in the worker log (#111).
+   */
+  private async flagInventoryCommitFailure(
+    order: Pick<ShopOrder, "id" | "orderNumber">,
+    variantId: string | null,
+    err: unknown,
+  ): Promise<void> {
+    console.error(
+      `[shop.order] inventory commit failed for paid order ${order.orderNumber}${variantId ? ` variant ${variantId}` : ""}:`,
+      err instanceof Error ? err.message : err,
+    );
+    await this.logEvent({
+      orderId: order.id,
+      kind: "note",
+      message: `Inventory was not updated for this paid order${variantId ? ` (variant ${variantId})` : ""}: the stock write failed. Check the stock levels for this order and adjust them by hand.`,
+    });
+  }
+
+  /**
    * Commit an order's linked holds at payment (see markPaid). Still
    * held → the normal commit (on_hand and reserved both drop). Lapsed →
    * on_hand only. Never throws: the customer has already paid, so
@@ -1013,7 +1035,6 @@ export class OrderService {
     order: Pick<ShopOrder, "id" | "orderNumber">,
     holds: Array<typeof shopInventoryReservations.$inferSelect>,
   ): Promise<void> {
-    const orderNumber = order.orderNumber;
     const nowIso = this.nowIso();
     // A line can carry several ledger rows: the original hold that
     // lapsed plus the one /checkout/pay re-took (reacquireOrderHolds).
@@ -1077,10 +1098,7 @@ export class OrderService {
           }
         }
       } catch (err) {
-        console.error(
-          `[shop.order] committing hold ${hold.id} for paid order ${orderNumber} failed:`,
-          err instanceof Error ? err.message : err,
-        );
+        await this.flagInventoryCommitFailure(order, hold.variantId, err);
       }
     }
   }
@@ -1144,12 +1162,98 @@ export class OrderService {
     }
 
     // We won the transition — commit inventory + finalize side effects.
-    const items = await this.db
-      .select()
-      .from(shopOrderItems)
-      .where(eq(shopOrderItems.orderId, order.id))
-      .all();
+    //
+    // #111: from here on every step is best-effort and isolated. The CAS
+    // above makes this call the ONLY one that will ever run these steps:
+    // a provider redelivery after a failure sees an already-paid order
+    // (`justPaid: false`) and skips them all. So an error must never
+    // escape (which also skipped every later step, and lost the receipt
+    // and operator notification the caller sends on `justPaid`); it is
+    // logged, and inventory failures are written to the order timeline.
+    let items: Array<typeof shopOrderItems.$inferSelect> | null = null;
+    try {
+      items = await this.db
+        .select()
+        .from(shopOrderItems)
+        .where(eq(shopOrderItems.orderId, order.id))
+        .all();
+      await this.commitInventoryForPaidOrder(order, items, nowIso);
+    } catch (err) {
+      await this.flagInventoryCommitFailure(order, null, err);
+    }
 
+    try {
+      await this.flipCartsForPaidOrder(order, nowIso);
+    } catch (err) {
+      console.error(
+        `[shop.order] flipping the cart for paid order ${order.orderNumber} failed:`,
+        err instanceof Error ? err.message : err,
+      );
+    }
+
+    // 0038: finalise the discount use here, for EVERY provider — it was
+    // only ever recorded on the Beam path, so card payments left
+    // single-use codes reusable. Winner-only, idempotent, best-effort:
+    // a bookkeeping failure must never fail a paid order.
+    if (order.discountId && order.discountSatang > 0) {
+      try {
+        await finalizeRedemption(this.d1, {
+          discountId: order.discountId,
+          orderId: order.id,
+          userId: order.userId,
+          userEmail: order.email,
+          amountSatang: order.discountSatang,
+        });
+      } catch (err) {
+        console.error(
+          `[shop.order] recording the discount use for ${order.orderNumber} failed:`,
+          err instanceof Error ? err.message : err,
+        );
+      }
+    }
+
+    const paidOrder: ShopOrder = {
+      ...order,
+      status: "paid",
+      financialStatus: "paid",
+      providerChargeId: input.providerChargeId,
+      paidAt: nowIso,
+      updatedAt: nowIso,
+    };
+    // Winner-only emission — the CAS guard above means retries never
+    // re-fire order.paid.
+    this.emit("order.paid", this.eventPayload(paidOrder));
+    await this.logEvent({
+      orderId: order.id,
+      kind: "paid",
+      message: `Payment confirmed (${formatSatang(order.totalSatang as Satang)} via ${order.providerName ?? "provider"})`,
+      at: nowIso,
+    });
+
+    let hydrated: OrderWithItems;
+    try {
+      hydrated = await this.hydrate(paidOrder);
+    } catch (err) {
+      // Still the winner: return what we have so the caller sends the
+      // receipt and notification (a throw here would lose them for good).
+      console.error(
+        `[shop.order] reloading paid order ${order.orderNumber} failed:`,
+        err instanceof Error ? err.message : err,
+      );
+      hydrated = { ...paidOrder, items: items ?? [], adjustments: [] };
+    }
+    return { ...hydrated, justPaid: true };
+  }
+
+  /**
+   * markPaid step: commit the paid order's stock. Throws on a read or
+   * ledger failure; markPaid catches and flags it (see there).
+   */
+  private async commitInventoryForPaidOrder(
+    order: ShopOrder,
+    items: Array<typeof shopOrderItems.$inferSelect>,
+    nowIso: string,
+  ): Promise<void> {
     // v4.6.0: holds linked to this order (migration 0035) say exactly
     // which units are still held. A hold that lapsed before payment (a
     // QR is payable for 30 min, a link for 60, a hold lasts 15) was
@@ -1173,12 +1277,8 @@ export class OrderService {
           );
         } catch (err) {
           // Customer already charged — never fail a paid order over
-          // inventory bookkeeping. Log and continue.
-          // eslint-disable-next-line no-console
-          console.error(
-            `[shop.order] commitVariantSale failed for order ${order.orderNumber} variant ${item.variantId}:`,
-            err instanceof Error ? err.message : err,
-          );
+          // inventory bookkeeping. Log, tell the operator, continue.
+          await this.flagInventoryCommitFailure(order, item.variantId, err);
         }
       }
 
@@ -1228,7 +1328,16 @@ export class OrderService {
         }
       }
     }
+  }
 
+  /**
+   * markPaid step: move the order's cart to `ordered`. Throws on
+   * failure; markPaid catches and logs it.
+   */
+  private async flipCartsForPaidOrder(
+    order: ShopOrder,
+    nowIso: string,
+  ): Promise<void> {
     // Flip cart(s) matching this order's email + checkout_started
     // status. Multiple carts with same email is rare; scoping tightly
     // to checkout_started avoids touching already-ordered carts.
@@ -1296,47 +1405,6 @@ export class OrderService {
         .set({ status: "ordered", updatedAt: nowIso })
         .where(eq(shopCarts.id, cart.id));
     }
-
-    // 0038: finalise the discount use here, for EVERY provider — it was
-    // only ever recorded on the Beam path, so card payments left
-    // single-use codes reusable. Winner-only, idempotent, best-effort:
-    // a bookkeeping failure must never fail a paid order.
-    if (order.discountId && order.discountSatang > 0) {
-      try {
-        await finalizeRedemption(this.d1, {
-          discountId: order.discountId,
-          orderId: order.id,
-          userId: order.userId,
-          userEmail: order.email,
-          amountSatang: order.discountSatang,
-        });
-      } catch (err) {
-        console.error(
-          `[shop.order] recording the discount use for ${order.orderNumber} failed:`,
-          err instanceof Error ? err.message : err,
-        );
-      }
-    }
-
-    const paidOrder: ShopOrder = {
-      ...order,
-      status: "paid",
-      financialStatus: "paid",
-      providerChargeId: input.providerChargeId,
-      paidAt: nowIso,
-      updatedAt: nowIso,
-    };
-    // Winner-only emission — the CAS guard above means retries never
-    // re-fire order.paid.
-    this.emit("order.paid", this.eventPayload(paidOrder));
-    await this.logEvent({
-      orderId: order.id,
-      kind: "paid",
-      message: `Payment confirmed (${formatSatang(order.totalSatang as Satang)} via ${order.providerName ?? "provider"})`,
-      at: nowIso,
-    });
-
-    return { ...(await this.hydrate(paidOrder)), justPaid: true };
   }
 
   /**

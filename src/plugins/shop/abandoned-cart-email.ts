@@ -10,9 +10,11 @@
  * carries a restore TOKEN, never the cart's session id: an HMAC over
  * (cart id, expiry) keyed by BETTER_AUTH_SECRET, valid for
  * RESTORE_TOKEN_TTL_MS and single-use (CartService.restoreRecoveredCart
- * retires the source cart on first use). Following it copies the items
- * into the visitor's own cart; it grants no access to the old cart,
- * its session or any order.
+ * retires the source cart on first use). Following it opens the cart
+ * page, which only OFFERS the restore: the items are copied into the
+ * visitor's own cart when they press the button (a POST), so a mail
+ * scanner that prefetches the link cannot use the token up. It grants no
+ * access to the old cart, its session or any order.
  *
  * Every cart is emailed AT MOST ONCE — `recoveryEmailSentAt` is stamped
  * before sending. Silent no-op when Resend isn't configured.

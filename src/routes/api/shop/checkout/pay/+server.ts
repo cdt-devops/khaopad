@@ -50,6 +50,7 @@ import {
   hitRateLimit,
   orderEmailThrottle,
   shopRateLimitsEnabled,
+  rateLimitStore,
 } from "$lib/server/shop/rate-limit";
 import { cookieName } from "$lib/paraglide/runtime";
 import { DEFAULT_LOCALE, localePath, toLocale } from "$lib/i18n";
@@ -79,7 +80,7 @@ export const POST: RequestHandler = async ({
   if (
     shopRateLimitsEnabled(env) &&
     !(await hitRateLimit(
-      env.DB,
+      rateLimitStore(env),
       SHOP_RATE_LIMITS.checkoutPay,
       clientIp(request),
     ))

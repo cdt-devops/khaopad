@@ -1,6 +1,6 @@
 # The Engine↔Theme Contract
 
-**Version: 1.2.0** (`THEME_CONTRACT_VERSION` in `src/lib/theme-contract.ts` — that constant, not this file, is authoritative)
+**Version: 1.3.0** (`THEME_CONTRACT_VERSION` in `src/lib/theme-contract.ts` — that constant, not this file, is authoritative)
 
 Khao Pad splits every install into two layers:
 
@@ -36,6 +36,29 @@ A MAJOR bump means every registered theme must be re-checked against the new sur
 The props types' field lists are part of the contract (guard-pinned). Partial registration is supported — override one slot, keep the defaults for the rest.
 
 Not overridable, deliberately: SEO tags, the cookie banner, the analytics beacon, the theme-token style. A theme cannot accidentally drop consent handling or canonical URLs.
+
+#### Navigation menus — `primaryNav` / `footerNav` (since 1.3.0)
+
+The layout resolves the CMS `primary` and `footer` menus (`/admin/navigation`) into `ChromeNavItem[]` before a header or footer sees them, so a theme only renders `href` and `label`.
+
+- **Custom links are locale-prefixed for you.** One navigation row serves every locale, so editors store a bare site path (`/products`) and the engine renders `/{locale}/products`. Unchanged: absolute URLs (`https:`, `mailto:`, `tel:`), `#fragment` / `?query` links, paths that already start with a supported locale (`/th/about`), engine paths outside `/[locale]/` (`/api/…`, `/admin/…`, `/feeds/…`) and file-like paths (`/sitemap.xml`, `/files/a.pdf`). Page, article, category and tag items were already localized.
+- **Keep a code fallback.** An empty array means either "no items yet / emptied by an editor" or "the menu failed to load" (the error is logged as `[navigation] …`); the props cannot tell them apart. A custom header or footer must render its own menu in that case, or the site loses its navigation. Use `resolveNav` from `$lib/components/www/chrome`: the CMS menu wins when it has items, otherwise the fallback.
+- **Replace, never merge.** Rendering CMS items after hardcoded links lets an editor add a link but never rename, reorder or remove the existing ones.
+
+```svelte
+<script lang="ts">
+  import { resolveNav, type SiteHeaderProps } from "$lib/components/www/chrome";
+  let props: SiteHeaderProps = $props();
+  const FALLBACK = [
+    { id: "products", href: `/${props.locale}/products`, label: "Products" },
+    { id: "blog", href: `/${props.locale}/blog`, label: "Blog" },
+  ];
+  const nav = $derived(resolveNav(props.primaryNav, FALLBACK));
+</script>
+{#each nav as item (item.id)}<a href={item.href}>{item.label}</a>{/each}
+```
+
+To hand the menu to editors without a visible change on the day it lands, seed the CMS menu with exactly the fallback links (bare paths for custom items) so the first edit is a real edit.
 
 #### Home data loader — `$lib/server/home-loader.ts` (since 1.1.0)
 
