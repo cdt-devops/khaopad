@@ -79,9 +79,10 @@ declare global {
         BEAM_WEBHOOK_SECRET?: string;
         BEAM_BASE_URL?: string;
         /**
-         * Shared secret for /api/shop/cron/sweep. Set in wrangler.toml
-         * [vars] as a random 64-char string; used by Cloudflare Cron
-         * Triggers as `?token=<CRON_SECRET>`. Absent = cron endpoint 401s.
+         * Shared secret for /api/shop/cron/sweep and /api/telemetry/cron.
+         * A secret (`wrangler secret put CRON_SECRET --env <env>`, or
+         * .dev.vars locally), never a wrangler.toml [vars] entry. Callers
+         * send it as the `X-Cron-Secret` header. Absent = endpoints 401.
          */
         CRON_SECRET?: string;
         /**
